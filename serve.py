@@ -501,7 +501,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                     "User-Agent": "Matrix-travel-app/1.0",
                 },
             )
-            with _urlopen(req) as resp:
+            with _urlopen(req.full_url, req=req) as resp:
                 data = resp.read()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
