@@ -31,6 +31,13 @@ import urllib.request
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+# Remedy shown whenever TLS verification fails: the common macOS case is a
+# Python install with no CA bundle, fixed by installing certificates.
+_TLS_REMEDY = (
+    "Install certificates with: python -m certifi, or run the "
+    "'Install Certificates.command' that ships with macOS Python installs."
+)
+
 
 # Create a verified SSL context for downloading vendor files
 # (some Python installs on macOS lack default certificates).
@@ -46,25 +53,39 @@ def _make_ssl_ctx():
             import certifi
         except ImportError:
             raise RuntimeError(
-                "Could not create a verified SSL context (%s). "
-                "Install certificates with: python -m certifi, or run the "
-                "'Install Certificates.command' that ships with macOS Python installs."
-                % exc
+                "Could not create a verified SSL context (%s). %s" % (exc, _TLS_REMEDY)
             ) from exc
         try:
             return ssl.create_default_context(cafile=certifi.where())
         except Exception as certifi_exc:
             raise RuntimeError(
-                "Could not create a verified SSL context with the certifi bundle (%s). "
-                "Install certificates with: python -m certifi, or run the "
-                "'Install Certificates.command' that ships with macOS Python installs."
-                % certifi_exc
+                "Could not create a verified SSL context with the certifi bundle (%s). %s"
+                % (certifi_exc, _TLS_REMEDY)
             ) from certifi_exc
+
+
+def _is_cert_verify_failure(exc):
+    """True when a URLError wraps a TLS certificate verification failure.
+
+    Matches only verify failures, so a hostname mismatch or any other
+    failure keeps its original error text.
+    """
+    reason = getattr(exc, "reason", None)
+    if not isinstance(reason, ssl.SSLError):
+        return False
+    message = str(reason).lower()
+    return "certificate verify failed" in message and "hostname mismatch" not in message
 
 
 def _urlopen(url, **kwargs):
     req = kwargs.pop("req", None) or urllib.request.Request(url)
-    return urllib.request.urlopen(req, context=_make_ssl_ctx(), **kwargs)
+    try:
+        return urllib.request.urlopen(req, context=_make_ssl_ctx(), **kwargs)
+    except urllib.error.URLError as exc:
+        if not _is_cert_verify_failure(exc):
+            raise
+        target = getattr(req, "full_url", None) or url
+        raise RuntimeError(f"Could not download {target}: {exc.reason}. {_TLS_REMEDY}") from exc
 
 
 def _download(url, dest):
