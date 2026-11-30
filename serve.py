@@ -73,7 +73,8 @@ def _is_cert_verify_failure(exc):
     reason = getattr(exc, "reason", None)
     if not isinstance(reason, ssl.SSLError):
         return False
-    return "certificate verify failed" in str(reason).lower()
+    message = str(reason).lower()
+    return "certificate verify failed" in message and "hostname mismatch" not in message
 
 
 def _urlopen(url, **kwargs):
