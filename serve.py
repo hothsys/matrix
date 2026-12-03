@@ -533,6 +533,17 @@ class MatrixHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(str(e).encode())
 
+    def _tile_cache_path(self, url):
+        """Resolve the on-disk cache path for a tile URL, or None if it escapes the cache dir."""
+        from urllib.parse import unquote, urlparse
+
+        parsed = urlparse(url)
+        rel_path = parsed.hostname + unquote(parsed.path)
+        tile_path = os.path.realpath(os.path.join(TILES_DIR, rel_path))
+        if not tile_path.startswith(os.path.realpath(TILES_DIR) + os.sep):
+            return None
+        return tile_path
+
     def _proxy_tile(self):
         """Serve tile from disk cache only. Returns 404 if not cached."""
         from urllib.parse import parse_qs, urlparse
@@ -547,8 +558,10 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if parsed.hostname not in TILE_ALLOWED_HOSTS:
             self.send_error(403, "Origin not allowed")
             return
-        rel_path = parsed.hostname + parsed.path
-        tile_path = os.path.join(TILES_DIR, rel_path)
+        tile_path = self._tile_cache_path(url)
+        if tile_path is None:
+            self.send_error(403, "Tile path escapes the cache directory")
+            return
         ext = os.path.splitext(tile_path)[1]
         content_type = TILE_CONTENT_TYPES.get(ext, "application/octet-stream")
         if os.path.isfile(tile_path):
@@ -574,10 +587,12 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if parsed.hostname not in TILE_ALLOWED_HOSTS:
             self.send_error(403, "Origin not allowed")
             return
+        tile_path = self._tile_cache_path(url)
+        if tile_path is None:
+            self.send_error(403, "Tile path escapes the cache directory")
+            return
         length = int(self.headers.get("Content-Length", 0))
         data = self.rfile.read(length)
-        rel_path = parsed.hostname + parsed.path
-        tile_path = os.path.join(TILES_DIR, rel_path)
         try:
             if not os.path.isdir(tile_path):
                 os.makedirs(os.path.dirname(tile_path), exist_ok=True)
