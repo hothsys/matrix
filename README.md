@@ -14,12 +14,9 @@ Add photos with GPS data and Matrix pins them on a map, with albums, a timeline 
 
 2. **Launch the server** (requires Python 3):
    ```bash
-   python3 serve.py
+   ./server.sh start
    ```
-   or
-   ```bash
-   ./start.command
-   ```
+   Stop with `./server.sh stop`; `./start.command` starts it from Finder.
    On first run, `serve.py` downloads vendor dependencies into `vendor/`.
    Your browser will open automatically at **http://localhost:8765**
 
