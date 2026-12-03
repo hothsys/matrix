@@ -15,6 +15,7 @@ PID_FILE="$APP_DIR/.server.pid"
 PORT_FILE="$APP_DIR/.server.port"
 LOG_FILE="$APP_DIR/.server.log"
 DEFAULT_PORT=8765
+APP_TITLE="Matrix"
 
 running_pid() {
   [[ -f "$PID_FILE" ]] || return 1
