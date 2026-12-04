@@ -121,6 +121,15 @@ PHOTOS_DIR = os.path.join(APP_DIR, "matrix-photos")
 TILES_DIR = os.path.join(APP_DIR, "matrix-tiles")
 VENDOR_DIR = os.path.join(APP_DIR, "vendor")
 MAX_TILES_MB = 500
+
+# Per-endpoint request body caps in bytes. Photo uploads and video chunks
+# carry binary payloads, so they get more headroom than JSON data saves.
+MAX_DATA_BODY_BYTES = 64 * 1024 * 1024
+MAX_PHOTO_BODY_BYTES = 128 * 1024 * 1024
+MAX_TILE_BODY_BYTES = 16 * 1024 * 1024
+MAX_VIDEO_CHUNK_BODY_BYTES = 128 * 1024 * 1024
+MAX_VIDEO_START_BODY_BYTES = 1024 * 1024
+MAX_OVERPASS_BODY_BYTES = 1024 * 1024
 LOG_FILE = os.path.join(APP_DIR, "matrix-requests.log")
 
 # Set up file logger for tile/GET requests
@@ -403,6 +412,11 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                     self.send_error(404)
         except (ConnectionResetError, BrokenPipeError):
             pass
+        except Exception as exc:
+            # A raised handler still gets a response instead of dropping
+            # the connection (same guard as docucloak#22).
+            with contextlib.suppress(Exception):
+                self._send_json_error(500, f"internal error: {exc}")
 
     def do_DELETE(self):
         try:
@@ -432,16 +446,65 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_json_error(self, status, message):
+        """Send a JSON error response, silently ignoring client disconnects."""
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": message}).encode())
+        except (ConnectionResetError, BrokenPipeError):
+            pass  # Client disconnected before reading the error
+
+    def _read_body(self, max_bytes):
+        """Read the request body, validating Content-Length and the size cap.
+
+        Returns the body bytes, or None after sending a 400/413 JSON error.
+        A missing, non-numeric or negative Content-Length is a 400; a body
+        over max_bytes is a 413. An oversized body is drained in bounded
+        chunks so the 413 reaches the client, and is never held in memory.
+        """
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            self._send_json_error(400, "missing Content-Length")
+            return None
+        try:
+            length = int(raw_length)
+        except ValueError:
+            self._send_json_error(400, "invalid Content-Length")
+            return None
+        if length < 0:
+            self._send_json_error(400, "invalid Content-Length")
+            return None
+        if length > max_bytes:
+            # Drain the body first: closing with unread bytes pending
+            # resets the connection, and the client would never see the
+            # 413. Draining in fixed-size chunks keeps memory bounded.
+            self._drain_body(length)
+            self._send_json_error(413, "request body too large")
+            return None
+        return self.rfile.read(length)
+
+    def _drain_body(self, length):
+        """Discard length bytes from the request body in bounded chunks."""
+        remaining = length
+        try:
+            while remaining > 0:
+                chunk = self.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except (ConnectionResetError, BrokenPipeError):
+            pass  # Client went away mid-upload; nothing left to drain
+
     def _save_data(self):
-        length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(length)
+        body = self._read_body(MAX_DATA_BODY_BYTES)
+        if body is None:
+            return
         try:
             json.loads(body)
         except json.JSONDecodeError:
-            self.send_response(400)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"error":"invalid JSON"}')
+            self._send_json_error(400, "invalid JSON")
             return
         tmp = DATA_FILE + ".tmp"
         with open(tmp, "wb") as f:
@@ -454,8 +517,9 @@ class MatrixHandler(SimpleHTTPRequestHandler):
 
     def _save_photo(self, photo_id, is_thumb=False):
         ensure_photos_dir()
-        length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(length)
+        body = self._read_body(MAX_PHOTO_BODY_BYTES)
+        if body is None:
+            return
         content_type = self.headers.get("Content-Type", "")
 
         if "json" in content_type:
@@ -464,23 +528,23 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                 obj = json.loads(body)
                 data_url = obj.get("dataUrl", "")
             except json.JSONDecodeError:
-                self.send_response(400)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"error":"invalid JSON"}')
+                self._send_json_error(400, "invalid JSON")
                 return
             # Parse data URL
             match = re.match(r"data:image/(\w+);base64,(.+)", data_url, re.DOTALL)
             if not match:
-                self.send_response(400)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"error":"invalid data URL"}')
+                self._send_json_error(400, "invalid data URL")
                 return
             ext = match.group(1)
             if ext == "jpeg":
                 ext = "jpg"
-            image_bytes = base64.b64decode(match.group(2))
+            try:
+                # validate=True rejects non-alphabet characters and bad
+                # padding instead of silently discarding them.
+                image_bytes = base64.b64decode(match.group(2), validate=True)
+            except ValueError:
+                self._send_json_error(400, "invalid base64")
+                return
         else:
             # Raw binary upload
             image_bytes = body
@@ -534,8 +598,9 @@ class MatrixHandler(SimpleHTTPRequestHandler):
 
     def _overpass_query(self):
         """Proxy Overpass API queries through serve.py to bypass network-level browser restrictions."""
-        length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(length) if length else b""
+        body = self._read_body(MAX_OVERPASS_BODY_BYTES)
+        if body is None:
+            return
         try:
             req = urllib.request.Request(
                 "https://overpass-api.de/api/interpreter",
@@ -614,8 +679,9 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if tile_path is None:
             self.send_error(403, "Tile path escapes the cache directory")
             return
-        length = int(self.headers.get("Content-Length", 0))
-        data = self.rfile.read(length)
+        data = self._read_body(MAX_TILE_BODY_BYTES)
+        if data is None:
+            return
         try:
             if not os.path.isdir(tile_path):
                 os.makedirs(os.path.dirname(tile_path), exist_ok=True)
@@ -634,9 +700,15 @@ class MatrixHandler(SimpleHTTPRequestHandler):
     def _video_start(self):
         """Start a new video export session, return session ID."""
 
-        length = int(self.headers.get("Content-Length", 0))
-        body = json.loads(self.rfile.read(length)) if length else {}
-        mime = body.get("mime", "video/webm")
+        body = self._read_body(MAX_VIDEO_START_BODY_BYTES)
+        if body is None:
+            return
+        try:
+            parsed = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            self._send_json_error(400, "invalid JSON")
+            return
+        mime = parsed.get("mime", "video/webm")
         ext = "webm" if "webm" in mime else "mp4"
         session_id = f"vid_{int(time.time() * 1000)}"
         path = os.path.join(APP_DIR, f"matrix-video-{session_id}.{ext}")
@@ -653,8 +725,9 @@ class MatrixHandler(SimpleHTTPRequestHandler):
 
         qs = parse_qs(self.path.split("?", 1)[1])
         session_id = qs.get("id", [None])[0]
-        length = int(self.headers.get("Content-Length", 0))
-        data = self.rfile.read(length)
+        data = self._read_body(MAX_VIDEO_CHUNK_BODY_BYTES)
+        if data is None:
+            return
         with _video_lock:
             session = _video_sessions.get(session_id)
             if session and session.get("file"):
