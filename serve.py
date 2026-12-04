@@ -17,6 +17,7 @@ Endpoints:
 """
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -93,6 +94,22 @@ def _download(url, dest):
         f.write(resp.read())
 
 
+def _verify_sha256(path, expected):
+    """Check a downloaded file against its pinned sha256, deleting it on mismatch.
+
+    A mismatch means the bytes are not the published release, so the file is
+    removed and the caller falls back to the CDN instead of serving it.
+    """
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise ValueError(f"checksum mismatch for {os.path.basename(path)}: refusing to use it")
+
+
 import argparse
 import contextlib
 import shutil
@@ -147,18 +164,21 @@ def _load_dependencies():
     with open(deps_file) as f:
         deps = json.load(f)
     vendor_files = {}
+    vendor_sha256 = {}
     for dep in deps["vendor"]:
         version = dep["version"]
         for filename, url_template in dep["files"].items():
             vendor_files[filename] = url_template.replace("{{version}}", version)
-    return deps["vendor"], vendor_files
+        for filename, expected in dep.get("sha256", {}).items():
+            vendor_sha256[filename] = expected
+    return deps["vendor"], vendor_files, vendor_sha256
 
 
 def setup_vendor():
     """Download external dependencies to vendor/ for offline use."""
     os.makedirs(VENDOR_DIR, exist_ok=True)
 
-    deps, vendor_files = _load_dependencies()
+    deps, vendor_files, vendor_sha256 = _load_dependencies()
 
     # Print dependency versions
     print("  Dependencies:")
@@ -185,6 +205,9 @@ def setup_vendor():
         try:
             print(f"    Fetching {name}...")
             _download(url, dest)
+            expected = vendor_sha256.get(name)
+            if expected:
+                _verify_sha256(dest, expected)
         except Exception as e:
             print(f"    Warning: Could not download {name}: {e}")
             print("    The app will fall back to CDN URLs when online.")
