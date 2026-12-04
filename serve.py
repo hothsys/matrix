@@ -412,11 +412,14 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                     self.send_error(404)
         except (ConnectionResetError, BrokenPipeError):
             pass
-        except Exception as exc:
+        except Exception:
             # A raised handler still gets a response instead of dropping
-            # the connection (same guard as docucloak#22).
+            # the connection (same guard as docucloak#22). The client gets
+            # a fixed message; the details go to the request log only, so
+            # paths and internals never leak to the client.
+            _req_logger.exception("unhandled error in do_POST %s", self.path)
             with contextlib.suppress(Exception):
-                self._send_json_error(500, f"internal error: {exc}")
+                self._send_json_error(500, "internal error")
 
     def do_DELETE(self):
         try:
