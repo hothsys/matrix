@@ -38,7 +38,9 @@ test.describe("Tile cache path traversal", () => {
     expect(resp.status()).toBe(403);
   });
 
-  test("POST /api/tiles/cache rejects a literal .. URL and leaves matrix-data.json unchanged", async ({ request }) => {
+  test("POST /api/tiles/cache rejects a literal .. URL and leaves matrix-data.json unchanged", async ({
+    request,
+  }) => {
     const before = readDataFile();
     const resp = await request.post("/api/tiles/cache", {
       params: { url: "https://tiles.openfreemap.org/../../matrix-data.json" },
@@ -48,7 +50,9 @@ test.describe("Tile cache path traversal", () => {
     expect(readDataFile()).toBe(before);
   });
 
-  test("POST /api/tiles/cache rejects an encoded .. URL and leaves matrix-data.json unchanged", async ({ request }) => {
+  test("POST /api/tiles/cache rejects an encoded .. URL and leaves matrix-data.json unchanged", async ({
+    request,
+  }) => {
     const before = readDataFile();
     const resp = await request.post("/api/tiles/cache", {
       params: { url: "https://tiles.openfreemap.org/%2e%2e/%2e%2e/matrix-data.json" },

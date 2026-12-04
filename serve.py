@@ -16,15 +16,19 @@ Endpoints:
     DELETE /api/photos/ID     — deletes both image files for photo ID
 """
 
+import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
+import shutil
 import socket
 import ssl
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -54,14 +58,14 @@ def _make_ssl_ctx():
             import certifi
         except ImportError:
             raise RuntimeError(
-                "Could not create a verified SSL context (%s). %s" % (exc, _TLS_REMEDY)
+                f"Could not create a verified SSL context ({exc}). {_TLS_REMEDY}"
             ) from exc
         try:
             return ssl.create_default_context(cafile=certifi.where())
         except Exception as certifi_exc:
             raise RuntimeError(
-                "Could not create a verified SSL context with the certifi bundle (%s). %s"
-                % (certifi_exc, _TLS_REMEDY)
+                f"Could not create a verified SSL context with the certifi bundle ({certifi_exc}). "
+                f"{_TLS_REMEDY}"
             ) from certifi_exc
 
 
@@ -109,11 +113,6 @@ def _verify_sha256(path, expected):
             os.remove(path)
         raise ValueError(f"checksum mismatch for {os.path.basename(path)}: refusing to use it")
 
-
-import argparse
-import contextlib
-import shutil
-import tempfile
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(APP_DIR, "matrix-data.json")
@@ -641,7 +640,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         session_id = f"vid_{int(time.time() * 1000)}"
         path = os.path.join(APP_DIR, f"matrix-video-{session_id}.{ext}")
         with _video_lock:
-            _video_sessions[session_id] = {"path": path, "file": open(path, "wb"), "mime": mime}
+            _video_sessions[session_id] = {"path": path, "file": open(path, "wb"), "mime": mime}  # noqa: SIM115 (kept open across chunks)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
