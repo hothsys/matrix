@@ -89,7 +89,7 @@ def _build_exif_gps(lat, lng, date_str):
     data_off = 110
     dt_off = data_off
     lat_off = dt_off + len(dt_bytes)
-    lng_off = lat_off + 24  # 3 rationals × 8
+    lng_off = lat_off + 24  # 3 rationals x 8
 
     t = bytearray()
     # TIFF header
