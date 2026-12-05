@@ -619,9 +619,8 @@ class MatrixHandler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
         except Exception as e:
-            self.send_response(502)
-            self.end_headers()
-            self.wfile.write(str(e).encode())
+            print(f"Overpass proxy error: {e}")
+            self._send_json_error(502, "upstream request failed")
 
     def _tile_cache_path(self, url):
         """Resolve the on-disk cache path for a tile URL, or None if it escapes the cache dir."""
@@ -848,7 +847,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                 self.send_response(500)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(json.dumps({"ok": False, "error": str(e)}).encode())
+                self.wfile.write(json.dumps({"ok": False, "error": "internal error"}).encode())
             except Exception:
                 pass
 
