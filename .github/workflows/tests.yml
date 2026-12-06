@@ -1,0 +1,48 @@
+name: Tests
+# Runs the Playwright specs in tests/specs against a local serve.py
+# (matrix #56). Chromium only: the webkit project (safari-*.spec.js)
+# runs locally where WebKit is installed, not here. Advisory at first:
+# the job records success even when specs fail, so early flakes do not
+# block merges; make it required once it is green for a few weeks.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    # Pinned: Playwright 1.59.1 has no chromium build for ubuntu 26.04
+    # (what ubuntu-latest now resolves to), so Install Chromium fails there.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Advisory first (see header): a red run still reports success.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+
+      - name: Install test dependencies
+        run: npm ci
+        working-directory: tests
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+        working-directory: tests
+
+      - name: Run Playwright tests (Chromium only)
+        run: python3 serve.py --run-tests
+        env:
+          PLAYWRIGHT_PROJECT: chromium

@@ -903,9 +903,14 @@ def _run_tests(port):
             subprocess.run(["npm", "install"], cwd=tests_dir, check=True)
             subprocess.run(["npx", "playwright", "install", "chromium"], cwd=tests_dir, check=True)
 
-        # Run tests
+        # Run tests (PLAYWRIGHT_PROJECT limits the run to one browser
+        # project, e.g. chromium in CI; unset runs every project).
+        test_cmd = ["npx", "playwright", "test"]
+        project = os.environ.get("PLAYWRIGHT_PROJECT", "").strip()
+        if project:
+            test_cmd.append(f"--project={project}")
         print()
-        result = subprocess.run(["npx", "playwright", "test"], cwd=tests_dir)
+        result = subprocess.run(test_cmd, cwd=tests_dir)
 
     finally:
         with contextlib.suppress(Exception):
