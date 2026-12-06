@@ -15,7 +15,9 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.59.1 has no chromium build for ubuntu 26.04
+    # (what ubuntu-latest now resolves to), so Install Chromium fails there.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Advisory first (see header): a red run still reports success.
     continue-on-error: true
