@@ -12,7 +12,7 @@ Add photos with GPS data and Matrix pins them on a map, with albums, a timeline 
 
 1. **Download** the repository (git clone it).
 
-2. **Launch the server** (requires Python 3):
+2. **Launch the server** (requires Python 3.10 or newer; tested on 3.10 and 3.12):
    ```bash
    ./server.sh start
    ```
