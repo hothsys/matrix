@@ -3,6 +3,7 @@ matrix-data.json
 matrix-photos/
 matrix-tiles/
 matrix-requests.log
+.server.log
 
 # Python
 __pycache__/
