@@ -368,9 +368,11 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         is_vendor_lib = path.startswith("/vendor/") and not path.startswith("/vendor/fonts")
         if not is_vendor_lib and not path.startswith("/api/"):
             self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self._headers_sent = True  # see _unhandled_error
         super().end_headers()
 
     def do_GET(self):
+        self._headers_sent = False
         try:
             if self.path == "/api/data":
                 self._serve_data()
@@ -387,8 +389,11 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                 super().do_GET()
         except (ConnectionResetError, BrokenPipeError):
             pass  # Client disconnected mid-response (refresh, SW abort, etc.)
+        except Exception:
+            self._unhandled_error("do_GET")
 
     def do_POST(self):
+        self._headers_sent = False
         try:
             if self.path == "/api/data":
                 self._save_data()
@@ -413,15 +418,23 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         except (ConnectionResetError, BrokenPipeError):
             pass
         except Exception:
-            # A raised handler still gets a response instead of dropping
-            # the connection (same guard as docucloak#22). The client gets
-            # a fixed message; the details go to the request log only, so
-            # paths and internals never leak to the client.
-            _req_logger.exception("unhandled error in do_POST %s", self.path)
-            with contextlib.suppress(Exception):
-                self._send_json_error(500, "internal error")
+            self._unhandled_error("do_POST")
+
+    def _unhandled_error(self, where):
+        """A raised handler still gets a response instead of dropping the connection
+        (same guard as docucloak#22). The client gets a fixed message; the details go
+        to the request log only, so paths and internals never leak to the client.
+        When the response headers already went out (a streamed download), a second
+        response would corrupt it, so the connection is closed instead."""
+        _req_logger.exception("unhandled error in %s %s", where, self.path)
+        if self._headers_sent:
+            self.close_connection = True
+            return
+        with contextlib.suppress(Exception):
+            self._send_json_error(500, "internal error")
 
     def do_DELETE(self):
+        self._headers_sent = False
         try:
             if self.path.rstrip("/") == "/api/tiles/clear":
                 self._clear_tile_cache()
@@ -433,6 +446,8 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                 self.send_error(404)
         except (ConnectionResetError, BrokenPipeError):
             pass
+        except Exception:
+            self._unhandled_error("do_DELETE")
 
     def _serve_data(self):
         if not os.path.exists(DATA_FILE):
