@@ -248,7 +248,8 @@ async function exportVideo() {
     if (_chunkFailed) return;
     _chunkFailed = true;
     _exporting = false;
-    if (_exportMediaRecorder && _exportMediaRecorder.state !== "inactive") _exportMediaRecorder.stop();
+    if (_exportMediaRecorder && _exportMediaRecorder.state !== "inactive")
+      _exportMediaRecorder.stop();
   };
   const startResp = await fetch("/api/video/start", {
     method: "POST",
@@ -385,7 +386,8 @@ async function exportVideo() {
   }
   await _chunkQueue;
   if (_chunkFailed) {
-    if (_videoSessionId) fetch(`/api/video/abort?id=${_videoSessionId}`, { method: "POST" }).catch(() => {});
+    if (_videoSessionId)
+      fetch(`/api/video/abort?id=${_videoSessionId}`, { method: "POST" }).catch(() => {});
     exportCleanup();
     showToast("Export failed: part of the video could not be saved. Try again.", "error");
     return;

@@ -100,7 +100,9 @@ test.describe("Server API", () => {
   });
 
   test("video chunk to a finalized session returns 409", async ({ request }) => {
-    const start = await (await request.post("/api/video/start", { data: { mime: "video/webm" } })).json();
+    const start = await (
+      await request.post("/api/video/start", { data: { mime: "video/webm" } })
+    ).json();
     const ok = await request.post(`/api/video/chunk?id=${start.id}`, {
       data: Buffer.from("abc"),
       headers: { "Content-Type": "application/octet-stream" },
