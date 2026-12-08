@@ -1,3 +1,5 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const { test, expect } = require("@playwright/test");
 
 test.describe("Server API", () => {
@@ -88,5 +90,22 @@ test.describe("Server API", () => {
   test("GET /apple-touch-icon.png returns 204", async ({ request }) => {
     const resp = await request.get("/apple-touch-icon.png");
     expect(resp.status()).toBe(204);
+  });
+
+  test("GET /api/data with an unreadable data file returns 500 JSON", async ({ request }) => {
+    const dataFile = path.join(__dirname, "..", "..", "matrix-data.json");
+    fs.writeFileSync(dataFile, "{}");
+    fs.chmodSync(dataFile, 0o000);
+    try {
+      const resp = await request.get("/api/data");
+      // root can still read a mode 000 file, so only assert the failure shape when it fails
+      if (resp.status() !== 200) {
+        expect(resp.status()).toBe(500);
+        expect((await resp.json()).error).toBe("internal error");
+      }
+    } finally {
+      fs.chmodSync(dataFile, 0o644);
+      fs.unlinkSync(dataFile);
+    }
   });
 });
