@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -726,7 +727,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
             return
         mime = parsed.get("mime", "video/webm")
         ext = "webm" if "webm" in mime else "mp4"
-        session_id = f"vid_{int(time.time() * 1000)}"
+        session_id = f"vid_{uuid.uuid4().hex}"
         path = os.path.join(APP_DIR, f"matrix-video-{session_id}.{ext}")
         with _video_lock:
             _video_sessions[session_id] = {"path": path, "file": open(path, "wb"), "mime": mime}  # noqa: SIM115 (kept open across chunks)
@@ -746,8 +747,16 @@ class MatrixHandler(SimpleHTTPRequestHandler):
             return
         with _video_lock:
             session = _video_sessions.get(session_id)
-            if session and session.get("file"):
+            if not session:
+                status, message = 404, "Session not found"
+            elif not session.get("file"):
+                status, message = 409, "Session already finalized"
+            else:
                 session["file"].write(data)
+                status = 200
+        if status != 200:
+            self._send_json_error(status, message)
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

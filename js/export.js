@@ -242,6 +242,15 @@ async function exportVideo() {
   _exportChunks = [];
   let _videoSessionId = null;
   let _chunkQueue = Promise.resolve();
+  let _chunkFailed = false;
+  // A chunk the server did not keep means missing footage: stop recording and fail the export
+  const failChunk = () => {
+    if (_chunkFailed) return;
+    _chunkFailed = true;
+    _exporting = false;
+    if (_exportMediaRecorder && _exportMediaRecorder.state !== "inactive")
+      _exportMediaRecorder.stop();
+  };
   const startResp = await fetch("/api/video/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -257,7 +266,7 @@ async function exportVideo() {
     videoBitsPerSecond: 40000000,
   });
   _exportMediaRecorder.ondataavailable = (e) => {
-    if (!e.data.size) return;
+    if (!e.data.size || _chunkFailed) return;
     if (_videoSessionId) {
       // Stream chunk to disk (fire-and-forget, queued to maintain order)
       const blob = e.data;
@@ -266,7 +275,11 @@ async function exportVideo() {
           method: "POST",
           headers: { "Content-Type": "application/octet-stream", "Content-Length": blob.size },
           body: blob,
-        }).catch(() => {}),
+        })
+          .then((resp) => {
+            if (!resp.ok) failChunk();
+          })
+          .catch(failChunk),
       );
     } else {
       // Fallback: buffer in memory if server unavailable
@@ -365,10 +378,20 @@ async function exportVideo() {
   exportUpdateProgress("Encoding video…", 95);
   cancelAnimationFrame(_exportFrameId);
 
-  await new Promise((resolve) => {
-    _exportMediaRecorder.onstop = resolve;
-    _exportMediaRecorder.stop();
-  });
+  if (_exportMediaRecorder.state !== "inactive") {
+    await new Promise((resolve) => {
+      _exportMediaRecorder.onstop = resolve;
+      _exportMediaRecorder.stop();
+    });
+  }
+  await _chunkQueue;
+  if (_chunkFailed) {
+    if (_videoSessionId)
+      fetch(`/api/video/abort?id=${_videoSessionId}`, { method: "POST" }).catch(() => {});
+    exportCleanup();
+    showToast("Export failed: part of the video could not be saved. Try again.", "error");
+    return;
+  }
 
   // Download
   const dateStr = new Date().toISOString().slice(0, 10);
