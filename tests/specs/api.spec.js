@@ -89,4 +89,41 @@ test.describe("Server API", () => {
     const resp = await request.get("/apple-touch-icon.png");
     expect(resp.status()).toBe(204);
   });
+
+  test("video chunk to an unknown session returns 404", async ({ request }) => {
+    const resp = await request.post("/api/video/chunk?id=vid_missing", {
+      data: Buffer.from("abc"),
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+    expect(resp.status()).toBe(404);
+    expect((await resp.json()).error).toBeTruthy();
+  });
+
+  test("video chunk to a finalized session returns 409", async ({ request }) => {
+    const start = await (await request.post("/api/video/start", { data: { mime: "video/webm" } })).json();
+    const ok = await request.post(`/api/video/chunk?id=${start.id}`, {
+      data: Buffer.from("abc"),
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+    expect(ok.status()).toBe(200);
+    await request.post(`/api/video/finalize?id=${start.id}`);
+    const late = await request.post(`/api/video/chunk?id=${start.id}`, {
+      data: Buffer.from("abc"),
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+    expect(late.status()).toBe(409);
+    await request.post(`/api/video/abort?id=${start.id}`);
+  });
+
+  test("two rapid video starts get different session ids", async ({ request }) => {
+    const [a, b] = await Promise.all([
+      request.post("/api/video/start", { data: { mime: "video/webm" } }),
+      request.post("/api/video/start", { data: { mime: "video/webm" } }),
+    ]);
+    const idA = (await a.json()).id;
+    const idB = (await b.json()).id;
+    expect(idA).not.toBe(idB);
+    await request.post(`/api/video/abort?id=${idA}`);
+    await request.post(`/api/video/abort?id=${idB}`);
+  });
 });
