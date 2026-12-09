@@ -34,7 +34,7 @@ import uuid
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from matrix_server import config, vendor
+from matrix_server import config, tiles, vendor
 
 APP_DIR = config.APP_DIR
 TILES_DIR = config.TILES_DIR
@@ -51,102 +51,21 @@ _rotate_log = config._rotate_log
 _urlopen = vendor._urlopen
 _download = vendor._download
 setup_vendor = vendor.setup_vendor
+_evict_tiles_if_needed = tiles._evict_tiles_if_needed
+TILE_ALLOWED_HOSTS = tiles.TILE_ALLOWED_HOSTS
+TILE_CONTENT_TYPES = tiles.TILE_CONTENT_TYPES
 
 # Match /api/photos/{id} and /api/photos/{id}/thumb
 PHOTO_RE = re.compile(r"^/api/photos/([a-zA-Z0-9_-]+)(/thumb)?$")
 
-# Allowed tile origins for the proxy
-TILE_ALLOWED_HOSTS = {"tiles.openfreemap.org", "tiles.maps.eox.at"}
 
 # Video export streaming state: session_id -> {path, file, mime}
 _video_sessions = {}
 _video_lock = threading.Lock()
 
 
-# Content-Type by extension
-TILE_CONTENT_TYPES = {
-    ".pbf": "application/x-protobuf",
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".json": "application/json",
-}
-
-
 def ensure_photos_dir():
     os.makedirs(config.PHOTOS_DIR, exist_ok=True)
-
-
-_evict_lock = threading.Lock()
-
-
-def _evict_tiles_if_needed(force=False):
-    """Remove oldest tiles when disk cache exceeds MAX_TILES_MB.
-    When force=True, removes all tiles regardless of size (manual cache clear)."""
-    if not _evict_lock.acquire(blocking=False):
-        return 0  # Another eviction is running
-    try:
-        if not os.path.isdir(TILES_DIR):
-            return 0
-        files = []
-        total = 0
-        for root, _, fnames in os.walk(TILES_DIR):
-            for fn in fnames:
-                if fn.endswith(".tmp") or fn.startswith("."):
-                    continue
-                fp = os.path.join(root, fn)
-                try:
-                    st = os.stat(fp)
-                    total += st.st_size
-                    files.append((st.st_mtime, st.st_size, fp))
-                except OSError:
-                    pass
-        limit = MAX_TILES_MB * 1024 * 1024
-        if not force and total <= limit:
-            return 0
-        before_mb = total / (1024 * 1024)
-        if force:
-            _req_logger.info(
-                f"TILE EVICTION: forced cache clear, removing all {len(files)} files ({before_mb:.1f}MB)"
-            )
-        else:
-            _req_logger.info(
-                f"TILE EVICTION: cache at {before_mb:.1f}MB exceeds {MAX_TILES_MB}MB limit, beginning eviction"
-            )
-        # Sort by modification time (oldest first) and evict
-        files.sort()
-        evicted = 0
-        for _mtime, size, fp in files:
-            if not force and total <= limit * 0.8:  # Evict down to 80% to avoid thrashing
-                break
-            try:
-                os.remove(fp)
-                total -= size
-                evicted += 1
-            except OSError:
-                pass
-        after_mb = total / (1024 * 1024)
-        if evicted:
-            _req_logger.info(
-                f"TILE EVICTION: removed {evicted} files, {before_mb:.1f}MB → {after_mb:.1f}MB (limit {MAX_TILES_MB}MB)"
-            )
-        # Remove empty directories left behind after eviction (e.g. old versioned tile sets
-        # like 20260422_001001_pt that are no longer needed after their tiles were evicted).
-        # Walk bottom-up so child dirs are removed before parents.
-        for root, dirs, fnames in os.walk(TILES_DIR, topdown=False):
-            if root == TILES_DIR:
-                continue  # Never remove TILES_DIR itself
-            real_files = [f for f in fnames if not f.startswith(".")]
-            if not real_files and not dirs:
-                # Remove hidden files (.DS_Store etc.) before rmdir
-                for hf in fnames:
-                    with contextlib.suppress(OSError):
-                        os.remove(os.path.join(root, hf))
-                with contextlib.suppress(OSError):
-                    os.rmdir(root)
-        return evicted
-    finally:
-        _evict_lock.release()
 
 
 class MatrixHandler(SimpleHTTPRequestHandler):
@@ -435,17 +354,6 @@ class MatrixHandler(SimpleHTTPRequestHandler):
             print(f"Overpass proxy error: {e}")
             self._send_json_error(502, "upstream request failed")
 
-    def _tile_cache_path(self, url):
-        """Resolve the on-disk cache path for a tile URL, or None if it escapes the cache dir."""
-        from urllib.parse import unquote, urlparse
-
-        parsed = urlparse(url)
-        rel_path = parsed.hostname + unquote(parsed.path)
-        tile_path = os.path.realpath(os.path.join(TILES_DIR, rel_path))
-        if not tile_path.startswith(os.path.realpath(TILES_DIR) + os.sep):
-            return None
-        return tile_path
-
     def _proxy_tile(self):
         """Serve tile from disk cache only. Returns 404 if not cached."""
         from urllib.parse import parse_qs, urlparse
@@ -460,7 +368,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if parsed.hostname not in TILE_ALLOWED_HOSTS:
             self.send_error(403, "Origin not allowed")
             return
-        tile_path = self._tile_cache_path(url)
+        tile_path = tiles._tile_cache_path(url)
         if tile_path is None:
             self.send_error(403, "Tile path escapes the cache directory")
             return
@@ -489,7 +397,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if parsed.hostname not in TILE_ALLOWED_HOSTS:
             self.send_error(403, "Origin not allowed")
             return
-        tile_path = self._tile_cache_path(url)
+        tile_path = tiles._tile_cache_path(url)
         if tile_path is None:
             self.send_error(403, "Tile path escapes the cache directory")
             return
