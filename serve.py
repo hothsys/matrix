@@ -21,7 +21,6 @@ import base64
 import contextlib
 import hashlib
 import json
-import logging
 import os
 import re
 import shutil
@@ -36,6 +35,21 @@ import urllib.request
 import uuid
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+from matrix_server import config
+
+APP_DIR = config.APP_DIR
+TILES_DIR = config.TILES_DIR
+VENDOR_DIR = config.VENDOR_DIR
+MAX_TILES_MB = config.MAX_TILES_MB
+MAX_DATA_BODY_BYTES = config.MAX_DATA_BODY_BYTES
+MAX_PHOTO_BODY_BYTES = config.MAX_PHOTO_BODY_BYTES
+MAX_TILE_BODY_BYTES = config.MAX_TILE_BODY_BYTES
+MAX_VIDEO_CHUNK_BODY_BYTES = config.MAX_VIDEO_CHUNK_BODY_BYTES
+MAX_VIDEO_START_BODY_BYTES = config.MAX_VIDEO_START_BODY_BYTES
+MAX_OVERPASS_BODY_BYTES = config.MAX_OVERPASS_BODY_BYTES
+_req_logger = config._req_logger
+_rotate_log = config._rotate_log
 
 # Remedy shown whenever TLS verification fails: the common macOS case is a
 # Python install with no CA bundle, fixed by installing certificates.
@@ -113,50 +127,6 @@ def _verify_sha256(path, expected):
         with contextlib.suppress(OSError):
             os.remove(path)
         raise ValueError(f"checksum mismatch for {os.path.basename(path)}: refusing to use it")
-
-
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_FILE = os.path.join(APP_DIR, "matrix-data.json")
-PHOTOS_DIR = os.path.join(APP_DIR, "matrix-photos")
-TILES_DIR = os.path.join(APP_DIR, "matrix-tiles")
-VENDOR_DIR = os.path.join(APP_DIR, "vendor")
-MAX_TILES_MB = 500
-
-# Per-endpoint request body caps in bytes. Photo uploads and video chunks
-# carry binary payloads, so they get more headroom than JSON data saves.
-MAX_DATA_BODY_BYTES = 64 * 1024 * 1024
-MAX_PHOTO_BODY_BYTES = 128 * 1024 * 1024
-MAX_TILE_BODY_BYTES = 16 * 1024 * 1024
-MAX_VIDEO_CHUNK_BODY_BYTES = 128 * 1024 * 1024
-MAX_VIDEO_START_BODY_BYTES = 1024 * 1024
-MAX_OVERPASS_BODY_BYTES = 1024 * 1024
-LOG_FILE = os.path.join(APP_DIR, "matrix-requests.log")
-
-# Set up file logger for tile/GET requests
-MAX_LOG_LINES = 10000
-_req_logger = logging.getLogger("requests")
-_req_logger.setLevel(logging.INFO)
-_req_handler = logging.FileHandler(LOG_FILE)
-_req_handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
-_req_logger.addHandler(_req_handler)
-_req_logger.propagate = False
-
-
-def _rotate_log():
-    """Keep only the last MAX_LOG_LINES lines in the request log."""
-    try:
-        if not os.path.exists(LOG_FILE):
-            return
-        size = os.path.getsize(LOG_FILE)
-        if size < 1_000_000:  # Only rotate above 1MB
-            return
-        with open(LOG_FILE) as f:
-            lines = f.readlines()
-        if len(lines) > MAX_LOG_LINES:
-            with open(LOG_FILE, "w") as f:
-                f.writelines(lines[-MAX_LOG_LINES:])
-    except OSError:
-        pass
 
 
 DEPS_FILE = os.path.join(APP_DIR, "dependencies.json")
@@ -277,7 +247,7 @@ TILE_CONTENT_TYPES = {
 
 
 def ensure_photos_dir():
-    os.makedirs(PHOTOS_DIR, exist_ok=True)
+    os.makedirs(config.PHOTOS_DIR, exist_ok=True)
 
 
 _evict_lock = threading.Lock()
@@ -450,13 +420,13 @@ class MatrixHandler(SimpleHTTPRequestHandler):
             self._unhandled_error("do_DELETE")
 
     def _serve_data(self):
-        if not os.path.exists(DATA_FILE):
+        if not os.path.exists(config.DATA_FILE):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(b"{}")
             return
-        with open(DATA_FILE, "rb") as f:
+        with open(config.DATA_FILE, "rb") as f:
             data = f.read()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -524,10 +494,10 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             self._send_json_error(400, "invalid JSON")
             return
-        tmp = DATA_FILE + ".tmp"
+        tmp = config.DATA_FILE + ".tmp"
         with open(tmp, "wb") as f:
             f.write(body)
-        os.replace(tmp, DATA_FILE)
+        os.replace(tmp, config.DATA_FILE)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -570,7 +540,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
 
         suffix = "_thumb" if is_thumb else ""
         filename = f"{photo_id}{suffix}.{ext}"
-        filepath = os.path.join(PHOTOS_DIR, filename)
+        filepath = os.path.join(config.PHOTOS_DIR, filename)
         tmp = filepath + ".tmp"
         with open(tmp, "wb") as f:
             f.write(image_bytes)
@@ -578,9 +548,9 @@ class MatrixHandler(SimpleHTTPRequestHandler):
 
         # Remove old files with different extensions (e.g. _thumb.jpg when saving _thumb.webp)
         prefix = f"{photo_id}{suffix}."
-        for fname in os.listdir(PHOTOS_DIR):
+        for fname in os.listdir(config.PHOTOS_DIR):
             if fname.startswith(prefix) and fname != filename and not fname.endswith(".tmp"):
-                os.remove(os.path.join(PHOTOS_DIR, fname))
+                os.remove(os.path.join(config.PHOTOS_DIR, fname))
 
         rel_path = f"matrix-photos/{filename}"
         self.send_response(200)
@@ -590,10 +560,10 @@ class MatrixHandler(SimpleHTTPRequestHandler):
 
     def _delete_photo(self, photo_id):
         removed = []
-        if os.path.exists(PHOTOS_DIR):
-            for fname in os.listdir(PHOTOS_DIR):
+        if os.path.exists(config.PHOTOS_DIR):
+            for fname in os.listdir(config.PHOTOS_DIR):
                 if fname.startswith(f"{photo_id}.") or fname.startswith(f"{photo_id}_thumb."):
-                    fpath = os.path.join(PHOTOS_DIR, fname)
+                    fpath = os.path.join(config.PHOTOS_DIR, fname)
                     os.remove(fpath)
                     removed.append(fname)
         self.send_response(200)
@@ -886,12 +856,11 @@ def open_browser():
 
 def _run_tests(port):
     """Start server with isolated temp data dir, run Playwright tests, cleanup."""
-    global DATA_FILE, PHOTOS_DIR, LOG_FILE
 
     test_dir = tempfile.mkdtemp(prefix="matrix-test-")
-    DATA_FILE = os.path.join(test_dir, "matrix-data.json")
-    PHOTOS_DIR = os.path.join(test_dir, "matrix-photos")
-    LOG_FILE = os.path.join(test_dir, "matrix-requests.log")
+    config.DATA_FILE = os.path.join(test_dir, "matrix-data.json")
+    config.PHOTOS_DIR = os.path.join(test_dir, "matrix-photos")
+    config.LOG_FILE = os.path.join(test_dir, "matrix-requests.log")
 
     print("\n  Matrix — Test Runner")
     print(f"  Test data dir: {test_dir}")
@@ -957,9 +926,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     PORT = args.port
-    DATA_FILE = os.path.join(APP_DIR, "matrix-data.json")
-    PHOTOS_DIR = os.path.join(APP_DIR, "matrix-photos")
-    LOG_FILE = os.path.join(APP_DIR, "matrix-requests.log")
+    config.DATA_FILE = os.path.join(APP_DIR, "matrix-data.json")
+    config.PHOTOS_DIR = os.path.join(APP_DIR, "matrix-photos")
+    config.LOG_FILE = os.path.join(APP_DIR, "matrix-requests.log")
 
     if args.run_tests:
         import subprocess
@@ -975,10 +944,10 @@ if __name__ == "__main__":
         ThreadingHTTPServer.allow_reuse_address = True
         server = ThreadingHTTPServer(("127.0.0.1", PORT), MatrixHandler)
         print(f"  Open: http://localhost:{PORT}")
-        print(f"  Data file: {DATA_FILE}")
-        print(f"  Photos dir: {PHOTOS_DIR}")
+        print(f"  Data file: {config.DATA_FILE}")
+        print(f"  Photos dir: {config.PHOTOS_DIR}")
         print(f"  Tiles cache: {TILES_DIR} (max {MAX_TILES_MB}MB)")
-        print(f"  Request log: {LOG_FILE}")
+        print(f"  Request log: {config.LOG_FILE}")
         # Trim tile cache and rotate log on startup
         _rotate_log()
         threading.Thread(target=_evict_tiles_if_needed, daemon=True).start()
