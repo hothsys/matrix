@@ -17,6 +17,7 @@ jobs:
       artifact-name: matrix-web
       artifact-path: |
         serve.py
+        matrix_server
         index.html
         css
         js
