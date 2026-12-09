@@ -21,7 +21,6 @@ function updateStats() {
   updateCountriesBar();
 }
 
-
 // ═══════════════════════════════════════
 // COUNTRIES BAR
 // ═══════════════════════════════════════

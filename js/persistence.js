@@ -10,7 +10,6 @@ async function _decompressGzip(blob) {
   return new Response(stream).text();
 }
 
-
 // ═══════════════════════════════════════
 // EXPORT DATA
 // ═══════════════════════════════════════
@@ -235,7 +234,6 @@ async function doImport(data) {
 let _autoSaveAvailable = false;
 let _autoSaveTimer = null;
 const _savedPhotoDisk = new Set(); // track which photo IDs have been uploaded to disk
-
 
 async function checkAutoSaveServer() {
   try {
