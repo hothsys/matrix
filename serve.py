@@ -973,14 +973,8 @@ if __name__ == "__main__":
             print(f"  Warning: Vendor setup failed: {e}")
             print("  The app will use CDN URLs when online.")
         ThreadingHTTPServer.allow_reuse_address = True
-        server = ThreadingHTTPServer(("0.0.0.0", PORT), MatrixHandler)
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), MatrixHandler)
         print(f"  Open: http://localhost:{PORT}")
-        try:
-            lan_ip = socket.gethostbyname(socket.gethostname())
-            if lan_ip and not lan_ip.startswith("127."):
-                print(f"  LAN:  http://{lan_ip}:{PORT}")
-        except Exception:
-            pass
         print(f"  Data file: {DATA_FILE}")
         print(f"  Photos dir: {PHOTOS_DIR}")
         print(f"  Tiles cache: {TILES_DIR} (max {MAX_TILES_MB}MB)")
