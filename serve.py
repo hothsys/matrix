@@ -34,7 +34,7 @@ import uuid
 import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from matrix_server import config, tiles, vendor
+from matrix_server import config, tiles, vendor, video
 
 APP_DIR = config.APP_DIR
 TILES_DIR = config.TILES_DIR
@@ -54,14 +54,11 @@ setup_vendor = vendor.setup_vendor
 _evict_tiles_if_needed = tiles._evict_tiles_if_needed
 TILE_ALLOWED_HOSTS = tiles.TILE_ALLOWED_HOSTS
 TILE_CONTENT_TYPES = tiles.TILE_CONTENT_TYPES
+_video_sessions = video._video_sessions
+_video_lock = video._video_lock
 
 # Match /api/photos/{id} and /api/photos/{id}/thumb
 PHOTO_RE = re.compile(r"^/api/photos/([a-zA-Z0-9_-]+)(/thumb)?$")
-
-
-# Video export streaming state: session_id -> {path, file, mime}
-_video_sessions = {}
-_video_lock = threading.Lock()
 
 
 def ensure_photos_dir():
@@ -368,7 +365,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if parsed.hostname not in TILE_ALLOWED_HOSTS:
             self.send_error(403, "Origin not allowed")
             return
-        tile_path = tiles._tile_cache_path(url)
+        tile_path = self._tile_cache_path(url)
         if tile_path is None:
             self.send_error(403, "Tile path escapes the cache directory")
             return
@@ -397,7 +394,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         if parsed.hostname not in TILE_ALLOWED_HOSTS:
             self.send_error(403, "Origin not allowed")
             return
-        tile_path = tiles._tile_cache_path(url)
+        tile_path = self._tile_cache_path(url)
         if tile_path is None:
             self.send_error(403, "Tile path escapes the cache directory")
             return
