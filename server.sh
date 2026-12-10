@@ -16,6 +16,7 @@ PORT_FILE="$APP_DIR/.server.port"
 LOG_FILE="$APP_DIR/.server.log"
 DEFAULT_PORT=8765
 APP_TITLE="Matrix"
+LAUNCH_LABEL="com.matrix.travel"
 
 running_pid() {
   [[ -f "$PID_FILE" ]] || return 1
@@ -28,6 +29,40 @@ running_pid() {
   # Stale PID file from a crash or reboot
   rm -f "$PID_FILE" "$PORT_FILE"
   return 1
+}
+
+launchd_loaded() {
+  # True when the LaunchAgent (docs/background-service.md) is loaded. Then
+  # launchd owns the process and .server.pid is never written, so the PID file
+  # alone cannot see the server (#104).
+  command -v launchctl >/dev/null 2>&1 || return 1
+  launchctl print "gui/$(id -u)/$LAUNCH_LABEL" >/dev/null 2>&1
+}
+
+stray_serve_pid() {
+  # PID of a listener on the port that is our own serve.py, or nothing. Only a
+  # process whose command line is this repo's serve.py counts: never kill a
+  # stranger's program for holding the port.
+  command -v lsof >/dev/null 2>&1 || return 1
+  local pid
+  pid="$(lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -n 1 || true)"
+  [[ -n "$pid" ]] || return 1
+  local cmd
+  cmd="$(ps -p "$pid" -o command= 2>/dev/null)"
+  # Glob match, not a grep pipeline: grep -q closing early would SIGPIPE ps and
+  # pipefail would misread a match as failure.
+  [[ "$cmd" == *"$APP_DIR/serve.py"* ]] || return 1
+  echo "$pid"
+}
+
+kill_pid() {
+  kill "$1" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    kill -0 "$1" 2>/dev/null || break
+    sleep 0.25
+  done
+  kill -0 "$1" 2>/dev/null && kill -9 "$1" 2>/dev/null
+  return 0
 }
 
 port_in_use() {
@@ -52,9 +87,24 @@ start() {
     open_browser "http://localhost:$(cat "$PORT_FILE")"
     return 0
   fi
+  if launchd_loaded; then
+    if port_in_use "$port"; then
+      echo "$APP_TITLE is running under launchd ($LAUNCH_LABEL) at http://localhost:$port"
+      open_browser "http://localhost:$port"
+    else
+      echo "Starting $APP_TITLE via launchd ($LAUNCH_LABEL)..."
+      launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL"
+    fi
+    return 0
+  fi
   if port_in_use "$port"; then
-    echo "Port $port is already in use by another program. Try: $0 start <port>" >&2
-    return 1
+    if pid="$(stray_serve_pid "$port")"; then
+      echo "Found a stray $APP_TITLE process (PID $pid) holding port $port with no PID file; stopping it first."
+      kill_pid "$pid"
+    else
+      echo "Port $port is already in use by another program. Try: $0 start <port>" >&2
+      return 1
+    fi
   fi
 
 
@@ -84,22 +134,30 @@ start() {
 
 stop() {
   local pid
-  if ! pid="$(running_pid)"; then
-    echo "$APP_TITLE is not running."
+  if pid="$(running_pid)"; then
+    echo "Stopping $APP_TITLE (PID $pid)..."
+    kill_pid "$pid"
+    rm -f "$PID_FILE" "$PORT_FILE"
+    echo "$APP_TITLE stopped."
     return 0
   fi
-  echo "Stopping $APP_TITLE (PID $pid)..."
-  kill "$pid"
-  for _ in $(seq 1 20); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.25
-  done
-  if kill -0 "$pid" 2>/dev/null; then
-    echo "Server did not exit cleanly; forcing it."
-    kill -9 "$pid"
+  if launchd_loaded; then
+    echo "Stopping $APP_TITLE via launchd ($LAUNCH_LABEL)..."
+    launchctl bootout "gui/$(id -u)/$LAUNCH_LABEL" 2>/dev/null || true
+    rm -f "$PID_FILE" "$PORT_FILE"
+    echo "$APP_TITLE stopped."
+    return 0
   fi
-  rm -f "$PID_FILE" "$PORT_FILE"
-  echo "$APP_TITLE stopped."
+  local port="$DEFAULT_PORT"
+  [[ -f "$PORT_FILE" ]] && port="$(cat "$PORT_FILE")"
+  if pid="$(stray_serve_pid "$port")"; then
+    echo "Stopping a stray $APP_TITLE process (PID $pid) holding port $port..."
+    kill_pid "$pid"
+    echo "$APP_TITLE stopped."
+    return 0
+  fi
+  echo "$APP_TITLE is not running."
+  return 0
 }
 
 status() {
@@ -115,7 +173,16 @@ status() {
 case "${1:-}" in
   start)   start "${2:-}" ;;
   stop)    stop ;;
-  restart) stop; start "${2:-}" ;;
+  restart)
+    # Under launchd, restart in place: a bootout here would unload the job and
+    # the following start would take over outside launchd.
+    if launchd_loaded && ! running_pid >/dev/null; then
+      echo "Restarting $APP_TITLE via launchd ($LAUNCH_LABEL)..."
+      launchctl kickstart -k "gui/$(id -u)/$LAUNCH_LABEL"
+    else
+      stop; start "${2:-}"
+    fi
+    ;;
   status)  status ;;
   logs)    touch "$LOG_FILE"; tail -n 50 -f "$LOG_FILE" ;;
   *)
