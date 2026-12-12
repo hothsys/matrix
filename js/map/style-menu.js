@@ -18,7 +18,8 @@ async function setMapStyle(mode) {
   const applyMode = (value) => {
     _mapStyle = value;
     // Persist style preference (satellite/satellite3d reset to previous on reload)
-    if (value !== "satellite" && value !== "satellite3d") localStorage.setItem("matrix-theme", value);
+    if (value !== "satellite" && value !== "satellite3d")
+      localStorage.setItem("matrix-theme", value);
   };
   applyMode(mode);
 
