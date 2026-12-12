@@ -1,0 +1,38 @@
+name: Release
+# Thin caller for the org release standard (.github#376, docs/build-setup.md):
+# pushing a semver tag is the one step; the job body is the shared reusable in
+# hothsys/.github. No manual dispatch (Boss's Q1 answer on #376).
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# The reusable's release job needs actions: read (build-run lookup) and
+# contents: write (create the release); a called workflow cannot exceed the
+# caller's token, so the caller must grant at least these. No other jobs exist
+# here, so nothing else receives them.
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    uses: hothsys/.github/.github/workflows/reusable-release.yml@v2
+    with:
+      tag: ${{ github.ref_name }}
+      artifact-name: matrix-web
+      artifact-path: |
+        serve.py
+        matrix_server
+        index.html
+        css
+        js
+        assets
+        sw.js
+        dependencies.json
+        start.command
+        logo.svg
+        logo_stroke.svg
+      app-kind: zip
+      # Matrix's build is static packaging: no tested artifact means the
+      # release fails loudly instead of shipping an untested rebuild.
+      build-command: ""
