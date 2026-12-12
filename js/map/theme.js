@@ -1,7 +1,7 @@
 // Theme (light/dark/satellite/3D/globe): style init, swapping, terrain and projection.
 
 import { applyLabelScale, applyLabelVisibility, resetLabelSizes } from "./labels.js";
-import { applyExtraLayers } from "./layers.js";
+import { addPinLayers, applyExtraLayers } from "./layers.js";
 import {
   _patchStyleBoundaries,
   _patchStyleWater,
@@ -233,6 +233,15 @@ function _applyTerrainAndProjection() {
   } else {
     if (map.getTerrain()) map.setTerrain(null);
     if (map.getLayer("terrain-hillshade")) map.removeLayer("terrain-hillshade");
+    // setStyle does not remove runtime-added DEM sources. Remove them once the
+    // style is loaded, after terrain/hillshade are detached, so a later 3D style
+    // starts with fresh sources.
+    const removeDemSources = () => {
+      if (map.getSource("terrain-dem")) map.removeSource("terrain-dem");
+      if (map.getSource("hillshade-dem")) map.removeSource("hillshade-dem");
+    };
+    if (map.isStyleLoaded()) removeDemSources();
+    else map.once("idle", removeDemSources);
     if (isGlobe) {
       map.setMinZoom(1);
       map.flyTo({ center: [0, 0], zoom: 2, pitch: 0, bearing: 0, duration: 800 });

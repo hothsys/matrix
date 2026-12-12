@@ -52,6 +52,10 @@ function normalizeDarkLabels() {
     place_country_minor: ["interpolate", ["linear"], ["zoom"], 2, 9, 5, 17],
     place_country_other: ["interpolate", ["linear"], ["zoom"], 3, 9, 7, 17],
   };
+  // Dark labels are normalized only for the Dark Map style. Applying the
+  // same Bold font/size overrides after switching to Liberty-based styles
+  // corrupts their native labels, so this routine is Dark-only.
+  if (_mapStyle !== "dark") return;
   for (const id of layers) {
     if (!map.getLayer(id)) continue;
     map.setLayoutProperty(id, "text-transform", "none");

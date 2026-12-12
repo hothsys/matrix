@@ -44,8 +44,13 @@ function ensureEmptyPinIcon() {
     );
     return iconId;
   }
-  const size = 22 * dpr;
-  const pad = 4 * dpr;
+  // Safari can report a fractional devicePixelRatio (display scaling,
+  // browser zoom). Canvas backing stores are integer pixels while MapLibre
+  // validates addImage data length against width*height*4, so fractional
+  // geometry throws RangeError: mismatched image size and kills the pin
+  // click path (#111).
+  const size = Math.round(22 * dpr);
+  const pad = Math.round(4 * dpr);
   const total = size + pad * 2;
   const cx = total / 2,
     cy = total / 2;
@@ -117,8 +122,13 @@ function ensurePinIcon(photo) {
 
   const img = new Image();
   img.onload = () => {
-    const size = 22 * dpr;
-    const pad = 4 * dpr;
+    // Safari can report a fractional devicePixelRatio (display scaling,
+    // browser zoom). Canvas backing stores are integer pixels while MapLibre
+    // validates addImage data length against width*height*4, so fractional
+    // geometry throws RangeError: mismatched image size and kills the pin
+    // click path (#111).
+    const size = Math.round(22 * dpr);
+    const pad = Math.round(4 * dpr);
     const total = size + pad * 2;
     const cx = total / 2,
       cy = total / 2;
