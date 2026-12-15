@@ -78,7 +78,7 @@ def _download(url, dest):
         f.write(resp.read())
 
 
-def _verify_sha256(path, expected):
+def _verify_sha256(path, expected, *, remove_invalid=True):
     """Check a downloaded file against its pinned sha256, deleting it on mismatch.
 
     A mismatch means the bytes are not the published release, so the file is
@@ -89,8 +89,9 @@ def _verify_sha256(path, expected):
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             digest.update(chunk)
     if digest.hexdigest() != expected:
-        with contextlib.suppress(OSError):
-            os.remove(path)
+        if remove_invalid:
+            with contextlib.suppress(OSError):
+                os.remove(path)
         raise ValueError(f"checksum mismatch for {os.path.basename(path)}: refusing to use it")
 
 
@@ -104,8 +105,7 @@ GOOGLE_FONTS_CSS_URL = (
 
 def _load_dependencies():
     """Load vendor dependencies from dependencies.json."""
-    deps_file = os.path.join(config.APP_DIR, "dependencies.json")
-    with open(deps_file) as f:
+    with open(DEPS_FILE) as f:
         deps = json.load(f)
     vendor_files = {}
     vendor_sha256 = {}
@@ -188,3 +188,55 @@ def setup_vendor():
             print(f"    Warning: Could not download fonts: {e}")
 
     print("  Vendor setup complete.")
+
+
+def verify_required_ui_assets():
+    """Fail before browser tests if any required local asset cannot be verified."""
+    deps, _, _ = _load_dependencies()
+    required = set()
+    failures = []
+    for dep in deps:
+        flagged = dep.get("required_for_ui_tests", [])
+        if not isinstance(flagged, list):
+            failures.append(f"{dep['name']}: required_for_ui_tests must list file names")
+            continue
+        for name in flagged:
+            if (
+                not isinstance(name, str)
+                or not name
+                or os.path.basename(name) != name
+                or name in {".", ".."}
+            ):
+                failures.append(f"{dep['name']}: invalid required file name")
+                continue
+            if name in required:
+                failures.append(f"{name}: duplicate required asset")
+                continue
+            required.add(name)
+            expected = dep.get("sha256", {}).get(name)
+            if (
+                name not in dep.get("files", {})
+                or not isinstance(expected, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", expected)
+            ):
+                failures.append(f"{name}: required asset is missing its source or SHA-256 pin")
+                continue
+            path = os.path.join(config.VENDOR_DIR, name)
+            try:
+                if not os.path.isfile(path):
+                    raise FileNotFoundError("missing from the local vendor cache")
+                _verify_sha256(path, expected, remove_invalid=False)
+            except (OSError, ValueError) as exc:
+                failures.append(f"{name}: {exc}")
+    if not required:
+        failures.append("No required UI test assets declared")
+    if failures:
+        raise ValueError("Required Matrix UI assets did not verify:\n  " + "\n  ".join(failures))
+
+
+if __name__ == "__main__":
+    setup_vendor()
+    try:
+        verify_required_ui_assets()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
