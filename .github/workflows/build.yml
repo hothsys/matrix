@@ -25,6 +25,7 @@ jobs:
         sw.js
         dependencies.json
         start.command
+        server.sh
         logo.svg
         logo_stroke.svg
 
