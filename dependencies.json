@@ -13,6 +13,7 @@
         "maplibre-gl.js.map": "bbece0c9848e904b34063113142b4a913e5653deafc66ef95939f35693bac78c",
         "maplibre-gl.css": "ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732"
       },
+      "required_for_ui_tests": ["maplibre-gl.js", "maplibre-gl.css"],
       "registry": "npm"
     },
     {
@@ -24,6 +25,7 @@
       "sha256": {
         "supercluster.min.js": "5981fb396427d9050ae430a350d3e6175b33acd6bb1523713fa457b5ca3411d4"
       },
+      "required_for_ui_tests": ["supercluster.min.js"],
       "registry": "npm"
     }
   ]

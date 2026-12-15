@@ -1,9 +1,8 @@
 name: Tests
 # Runs the Playwright specs in tests/specs against a local serve.py
 # (matrix #56). Chromium only: the webkit project (safari-*.spec.js)
-# runs locally where WebKit is installed, not here. Advisory at first:
-# the job records success even when specs fail, so early flakes do not
-# block merges; make it required once it is green for a few weeks.
+# runs locally where WebKit is installed, not here. Browser assertions
+# remain advisory, but a broken setup or missing required assets fail the job.
 on:
   pull_request:
   push:
@@ -19,14 +18,15 @@ jobs:
     # (what ubuntu-latest now resolves to), so Install Chromium fails there.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Advisory first (see header): a red run still reports success.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+
+      - name: Verify required vendor files before installing Playwright
+        run: python3 -m matrix_server.vendor
 
       - uses: actions/setup-node@v7
         with:
@@ -43,6 +43,7 @@ jobs:
         working-directory: tests
 
       - name: Run Playwright tests (Chromium only)
+        continue-on-error: true
         run: python3 serve.py --run-tests
         env:
           PLAYWRIGHT_PROJECT: chromium
