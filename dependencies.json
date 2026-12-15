@@ -9,8 +9,8 @@
         "maplibre-gl.css": "https://unpkg.com/maplibre-gl@{{version}}/dist/maplibre-gl.css"
       },
       "sha256": {
-        "maplibre-gl.js": "a9c9e2aa36d4d5b63b131f27c1272f1a28883eeecc0eddd1e0dbfae4033bc7c9",
-        "maplibre-gl.js.map": "5527aa567d79792441b886fcb762afacf3cd71921ceb8b959e9489e94ff5c673",
+        "maplibre-gl.js": "e9981d3455ab05bc493f11b7ec16148d4445335722dc1f48effb8abccf896db9",
+        "maplibre-gl.js.map": "bbece0c9848e904b34063113142b4a913e5653deafc66ef95939f35693bac78c",
         "maplibre-gl.css": "ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732"
       },
       "registry": "npm"
