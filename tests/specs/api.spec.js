@@ -37,6 +37,27 @@ test.describe("Server API", () => {
     expect(getData.albums).toEqual([]);
   });
 
+  test("concurrent POST /api/data saves never corrupt the data file", async ({ request }) => {
+    const payloads = Array.from({ length: 8 }, (_, i) => ({
+      version: 2,
+      marker: i,
+      photos: [],
+      albums: [],
+      padding: "x".repeat(200000),
+    }));
+    const responses = await Promise.all(
+      payloads.map((data) => request.post("/api/data", { data })),
+    );
+    for (const resp of responses) {
+      expect(resp.status()).toBe(200);
+    }
+    const getResp = await request.get("/api/data");
+    expect(getResp.status()).toBe(200);
+    const final = await getResp.json();
+    // Valid JSON equal to exactly one payload, never an interleaved mix.
+    expect(payloads).toContainEqual(final);
+  });
+
   test("POST /api/data rejects invalid JSON", async ({ request }) => {
     const resp = await request.fetch("/api/data", {
       method: "POST",

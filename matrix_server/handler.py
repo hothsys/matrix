@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import urllib.request
 import uuid
@@ -19,6 +20,24 @@ PHOTO_RE = re.compile(r"^/api/photos/([a-zA-Z0-9_-]+)(/thumb)?$")
 
 def ensure_photos_dir():
     os.makedirs(config.PHOTOS_DIR, exist_ok=True)
+
+
+def atomic_write(path, data):
+    """Write data to path via a unique temp file in the same directory.
+
+    Concurrent writers never share a temp path, and os.replace keeps the
+    swap atomic. The temp file is removed if the write fails.
+    """
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 class MatrixHandler(SimpleHTTPRequestHandler):
@@ -193,10 +212,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         except json.JSONDecodeError:
             self._send_json_error(400, "invalid JSON")
             return
-        tmp = config.DATA_FILE + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(body)
-        os.replace(tmp, config.DATA_FILE)
+        atomic_write(config.DATA_FILE, body)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -240,10 +256,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         suffix = "_thumb" if is_thumb else ""
         filename = f"{photo_id}{suffix}.{ext}"
         filepath = os.path.join(config.PHOTOS_DIR, filename)
-        tmp = filepath + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(image_bytes)
-        os.replace(tmp, filepath)
+        atomic_write(filepath, image_bytes)
 
         # Remove old files with different extensions (e.g. _thumb.jpg when saving _thumb.webp)
         prefix = f"{photo_id}{suffix}."
@@ -360,10 +373,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         try:
             if not os.path.isdir(tile_path):
                 os.makedirs(os.path.dirname(tile_path), exist_ok=True)
-                tmp = tile_path + ".tmp"
-                with open(tmp, "wb") as f:
-                    f.write(data)
-                os.replace(tmp, tile_path)
+                atomic_write(tile_path, data)
         except OSError:
             pass
         threading.Thread(target=tiles._evict_tiles_if_needed, daemon=True).start()

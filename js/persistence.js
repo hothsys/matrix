@@ -233,6 +233,8 @@ async function doImport(data) {
 // ═══════════════════════════════════════
 let _autoSaveAvailable = false;
 let _autoSaveTimer = null;
+let _autoSaveInFlight = false;
+let _autoSaveQueued = false;
 const _savedPhotoDisk = new Set(); // track which photo IDs have been uploaded to disk
 
 async function checkAutoSaveServer() {
@@ -256,6 +258,24 @@ function updateAutoSaveIndicator() {
 
 async function autoSave() {
   if (!_autoSaveAvailable) return;
+  // Never overlap saves: queue one follow-up so the latest state lands last
+  // and a late older save cannot overwrite it.
+  if (_autoSaveInFlight) {
+    _autoSaveQueued = true;
+    return;
+  }
+  _autoSaveInFlight = true;
+  try {
+    do {
+      _autoSaveQueued = false;
+      await autoSaveOnce();
+    } while (_autoSaveQueued && _autoSaveAvailable);
+  } finally {
+    _autoSaveInFlight = false;
+  }
+}
+
+async function autoSaveOnce() {
   try {
     // Upload new photo files that haven't been saved yet
     const uploads = photos.filter((p) => !_savedPhotoDisk.has(p.id) && !p.isEmptyPin);
