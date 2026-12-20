@@ -15,6 +15,13 @@ let _poiCache = [];
 let _poiCacheBbox = null;
 let _poiFetchInFlight = false;
 let _poiPrefetchTimer = null;
+let _poiPrefetchCooldownUntil = 0;
+const POI_PREFETCH_DEADLINE_MS = 10_000;
+const POI_PREFETCH_COOLDOWN_MS = 60_000;
+
+function _coolDownPOIPrefetch() {
+  _poiPrefetchCooldownUntil = performance.now() + POI_PREFETCH_COOLDOWN_MS;
+}
 
 const POI_CATEGORIES = {
   hotel: {
@@ -110,7 +117,14 @@ function _bboxOverlap(a, b) {
 }
 
 async function _prefetchPOIs() {
-  if (!map || _poiFetchInFlight || _isOffline || map.getZoom() < 10) return;
+  if (
+    !map ||
+    _poiFetchInFlight ||
+    _isOffline ||
+    map.getZoom() < 10 ||
+    performance.now() < _poiPrefetchCooldownUntil
+  )
+    return;
   const b = map.getBounds();
   const bbox = { south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() };
   if (_bboxOverlap(bbox, _poiCacheBbox) > 0.5) return;
@@ -126,14 +140,18 @@ async function _prefetchPOIs() {
     ]),
     ...placeTags.map((v) => `node["place"="${v}"]["name"]${bboxStr};`),
   ].join("\n  ");
-  const query = `[out:json][timeout:12];\n(\n  ${stmts}\n);\nout center 200;`;
+  const query = `[out:json][timeout:10];\n(\n  ${stmts}\n);\nout center 200;`;
+  // This deadline covers the entire background wait, including the response body.
+  const request = new AbortController();
+  const deadline = setTimeout(() => request.abort(), POI_PREFETCH_DEADLINE_MS);
   try {
-    const r = await fetch("/api/overpass", {
+    const r = await fetch("/api/overpass/prefetch", {
       method: "POST",
       body: new URLSearchParams({ data: query }),
+      signal: request.signal,
     });
     if (!r.ok) {
-      _poiFetchInFlight = false;
+      if (r.status === 429 || r.status >= 500) _coolDownPOIPrefetch();
       return;
     }
     const data = await r.json();
@@ -156,9 +174,13 @@ async function _prefetchPOIs() {
       .filter(Boolean);
     _poiCacheBbox = bbox;
   } catch (_) {
-    /* proxy unreachable — leave cache as-is */
+    // Keep the last successful cache. A deadline expiry is transient; other client errors do
+    // not suppress later map moves. The proxy reports upstream failures as HTTP statuses.
+    if (request.signal.aborted) _coolDownPOIPrefetch();
+  } finally {
+    clearTimeout(deadline);
+    _poiFetchInFlight = false;
   }
-  _poiFetchInFlight = false;
 }
 
 function _filterPOICache(q) {

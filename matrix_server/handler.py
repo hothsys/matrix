@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 import uuid
 from http.server import SimpleHTTPRequestHandler
@@ -87,6 +88,8 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                 self._save_data()
             elif self.path == "/api/overpass":
                 self._overpass_query()
+            elif self.path == "/api/overpass/prefetch":
+                self._overpass_query(prefetch=True)
             elif self.path.startswith("/api/tiles/cache?"):
                 self._cache_tile()
             elif self.path == "/api/video/start":
@@ -296,7 +299,7 @@ class MatrixHandler(SimpleHTTPRequestHandler):
         except (ConnectionResetError, BrokenPipeError):
             pass  # Client disconnected (e.g. user panned away, SW timeout)
 
-    def _overpass_query(self):
+    def _overpass_query(self, *, prefetch=False):
         """Proxy Overpass API queries through serve.py to bypass network-level browser restrictions."""
         body = self._read_body(config.MAX_OVERPASS_BODY_BYTES)
         if body is None:
@@ -310,15 +313,44 @@ class MatrixHandler(SimpleHTTPRequestHandler):
                     "User-Agent": "Matrix-travel-app/1.0",
                 },
             )
-            with vendor._urlopen(req.full_url, req=req) as resp:
+            # A socket timeout protects the proxy from a stalled upstream. The browser's
+            # AbortController also sets an overall deadline for the background lookup.
+            options = {"timeout": 10} if prefetch else {}
+            with vendor._urlopen(req.full_url, req=req, **options) as resp:
                 data = resp.read()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(data)
         except Exception as e:
-            print(f"Overpass proxy error: {e}")
-            self._send_json_error(502, "upstream request failed")
+            if not prefetch:
+                print(f"Overpass proxy error: {e}")
+                self._send_json_error(502, "upstream request failed")
+                return
+            self._overpass_prefetch_error(e)
+
+    def _overpass_prefetch_error(self, error):
+        """Distinguish transient failures without logging request or upstream text."""
+        upstream_status = None
+        status = 502
+        category = "network"
+        if isinstance(error, urllib.error.HTTPError):
+            upstream_status = error.code
+            error.close()
+            category = "http"
+            if 400 <= upstream_status < 500:
+                status = upstream_status
+        elif isinstance(error, TimeoutError) or (
+            isinstance(error, urllib.error.URLError) and isinstance(error.reason, TimeoutError)
+        ):
+            category = "timeout"
+            status = 504
+        config._req_logger.warning(
+            "Overpass prefetch failed: category=%s upstream_status=%s",
+            category,
+            upstream_status if upstream_status is not None else "none",
+        )
+        self._send_json_error(status, "upstream request failed")
 
     def _proxy_tile(self):
         """Serve tile from disk cache only. Returns 404 if not cached."""
