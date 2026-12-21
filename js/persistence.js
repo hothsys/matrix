@@ -147,6 +147,30 @@ function importData() {
   _importInput.click();
 }
 
+function replaceBackupStores(data) {
+  // Check record keys before scheduling any writes; the transaction also
+  // rolls back both stores if an actual write fails (e.g. a duplicate key).
+  for (const records of [data.photos, data.albums]) {
+    for (const record of records) indexedDB.cmp(record?.id, record?.id);
+  }
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(["photos", "albums"], "readwrite");
+    let writeError;
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(writeError || tx.error || new Error("Backup write aborted"));
+    try {
+      for (const name of ["photos", "albums"]) {
+        const store = tx.objectStore(name);
+        store.clear();
+        for (const record of data[name]) store.add(record);
+      }
+    } catch (err) {
+      writeError = err;
+      tx.abort();
+    }
+  });
+}
+
 async function doImport(data) {
   const hasExisting = photos.length > 0 || albums.length > 0;
   let mode = "replace";
@@ -169,28 +193,21 @@ async function doImport(data) {
     skippedAlbums = 0;
 
   if (mode === "replace") {
-    // Clear in-memory arrays and rebuild from imported data
+    try {
+      // Both stores are replaced atomically. No in-memory change or redraw
+      // happens until IndexedDB confirms the whole backup was stored.
+      await replaceBackupStores(data);
+    } catch (err) {
+      showToast("Backup was not imported. Your existing library is unchanged.", "error");
+      console.error("Replace import failed:", err);
+      return;
+    }
     photos.length = 0;
     albums.length = 0;
-    // Clear IndexedDB stores
-    await new Promise((r, j) => {
-      const t = db.transaction("photos", "readwrite");
-      t.objectStore("photos").clear();
-      t.oncomplete = r;
-      t.onerror = j;
-    });
-    await new Promise((r, j) => {
-      const t = db.transaction("albums", "readwrite");
-      t.objectStore("albums").clear();
-      t.oncomplete = r;
-      t.onerror = j;
-    });
-    photos.push(...data.photos);
-    albums.push(...data.albums);
+    for (const photo of data.photos) photos.push(photo);
+    for (const album of data.albums) albums.push(album);
     addedPhotos = data.photos.length;
     addedAlbums = data.albums.length;
-    await dbPutBatch("photos", data.photos);
-    await dbPutBatch("albums", data.albums);
   } else {
     // Merge — skip duplicates by _dk for photos, id for albums
     const newPhotos = [];
