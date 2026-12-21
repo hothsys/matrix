@@ -40,19 +40,21 @@ async function uploadPhotoFile(photo) {
   }
   // Upload full-size image
   if (photo.dataUrl?.startsWith("data:")) {
-    await fetch(`/api/photos/${photo.id}`, {
+    const response = await fetch(`/api/photos/${photo.id}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dataUrl: photo.dataUrl }),
     });
+    if (!response.ok) throw new Error(`Photo upload failed (${response.status})`);
   }
   // Upload thumbnail
   if (photo.thumbUrl?.startsWith("data:")) {
-    await fetch(`/api/photos/${photo.id}/thumb`, {
+    const response = await fetch(`/api/photos/${photo.id}/thumb`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dataUrl: photo.thumbUrl }),
     });
+    if (!response.ok) throw new Error(`Thumbnail upload failed (${response.status})`);
   }
   _savedPhotoDisk.add(photo.id);
 }
