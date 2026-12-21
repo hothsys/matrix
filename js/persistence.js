@@ -235,6 +235,7 @@ let _autoSaveAvailable = false;
 let _autoSaveTimer = null;
 let _autoSaveInFlight = false;
 let _autoSaveQueued = false;
+let _autoSaveFailed = false;
 const _savedPhotoDisk = new Set(); // track which photo IDs have been uploaded to disk
 
 async function checkAutoSaveServer() {
@@ -249,7 +250,9 @@ async function checkAutoSaveServer() {
 
 function updateAutoSaveIndicator() {
   const menuStatus = document.getElementById("autosave-menu-status");
-  if (_autoSaveAvailable) {
+  if (_autoSaveFailed) {
+    if (menuStatus) menuStatus.textContent = "Backup not updated. Will retry on the next save.";
+  } else if (_autoSaveAvailable) {
     if (menuStatus) menuStatus.textContent = "Active — saving to matrix-data.json";
   } else {
     if (menuStatus) menuStatus.textContent = "Run serve.py to enable";
@@ -277,12 +280,16 @@ async function autoSave() {
 
 async function autoSaveOnce() {
   try {
-    // Upload new photo files that haven't been saved yet
-    const uploads = photos.filter((p) => !_savedPhotoDisk.has(p.id) && !p.isEmptyPin);
-    await Promise.all(uploads.map((p) => uploadPhotoFile(p)));
+    // Wait for every upload before returning, even when one fails. Otherwise
+    // a queued save could retry files from the previous save still in flight.
+    const snapshot = photos.slice();
+    const uploads = snapshot.filter((p) => !_savedPhotoDisk.has(p.id) && !p.isEmptyPin);
+    const outcomes = await Promise.allSettled(uploads.map((p) => uploadPhotoFile(p)));
+    const failure = outcomes.find((result) => result.status === "rejected");
+    if (failure) throw failure.reason;
 
-    // Build metadata-only payload with file paths instead of base64
-    const metaPhotos = photos.map((p) => {
+    // Build metadata only for the same photos whose uploads were checked.
+    const metaPhotos = snapshot.map((p) => {
       if (p.isEmptyPin) return { ...p }; // empty pins have no image files
       const imgExt =
         p.dataUrl && p.dataUrl.match(/data:image\/(\w+)/)?.[1] === "png" ? "png" : "jpg";
@@ -307,10 +314,13 @@ async function autoSaveOnce() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!r.ok) console.warn("Auto-save response:", r.status);
+    if (!r.ok) throw new Error(`Backup write failed (${r.status})`);
+    _autoSaveFailed = false;
+    updateAutoSaveIndicator();
   } catch (err) {
     console.warn("Auto-save failed:", err);
-    _autoSaveAvailable = false;
+    if (!_autoSaveFailed) showToast("Backup not updated. Will retry on the next save.", "error");
+    _autoSaveFailed = true;
     updateAutoSaveIndicator();
   }
 }
