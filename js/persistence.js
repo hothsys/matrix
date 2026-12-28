@@ -308,14 +308,10 @@ async function autoSaveOnce() {
     // Build metadata only for the same photos whose uploads were checked.
     const metaPhotos = snapshot.map((p) => {
       if (p.isEmptyPin) return { ...p }; // empty pins have no image files
-      const imgExt =
-        p.dataUrl && p.dataUrl.match(/data:image\/(\w+)/)?.[1] === "png" ? "png" : "jpg";
-      const thumbMatch = p.thumbUrl?.match(/data:image\/(\w+)/);
-      const thumbExt = thumbMatch ? (thumbMatch[1] === "jpeg" ? "jpg" : thumbMatch[1]) : imgExt;
       return {
         ...p,
-        dataUrl: `matrix-photos/${p.id}.${imgExt}`,
-        thumbUrl: `matrix-photos/${p.id}_thumb.${thumbExt}`,
+        dataUrl: photoDiskPath(p, p.dataUrl, ""),
+        thumbUrl: photoDiskPath(p, p.thumbUrl, "_thumb"),
       };
     });
     const payload = {
@@ -379,10 +375,9 @@ async function checkAutoRestore() {
         updateCountriesBar();
         buildClusterIndex();
       }
-      // Mark photos as already on disk so auto-save doesn't re-upload them
-      photos.forEach((p) => {
-        _savedPhotoDisk.add(p.id);
-      });
+      // Skip re-uploading photos already on disk, and save the ones that aren't
+      await markPhotosOnDisk(photos);
+      if (photos.some((p) => !_savedPhotoDisk.has(p.id))) scheduleAutoSave();
 
       // Sync: check if disk has photos missing from this browser
       if (Array.isArray(data.photos) && data.photos.length) {
