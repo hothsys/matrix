@@ -148,6 +148,11 @@ function importData() {
 }
 
 function replaceBackupStores(data) {
+  return writeBackupStores(data, true);
+}
+
+// One transaction over both stores, so a failed import stores nothing
+function writeBackupStores(data, replace) {
   // Check record keys before scheduling any writes; the transaction also
   // rolls back both stores if an actual write fails (e.g. a duplicate key).
   for (const records of [data.photos, data.albums]) {
@@ -161,8 +166,11 @@ function replaceBackupStores(data) {
     try {
       for (const name of ["photos", "albums"]) {
         const store = tx.objectStore(name);
-        store.clear();
-        for (const record of data[name]) store.add(record);
+        if (replace) store.clear();
+        for (const record of data[name]) {
+          if (replace) store.add(record);
+          else store.put(record);
+        }
       }
     } catch (err) {
       writeError = err;
@@ -212,26 +220,34 @@ async function doImport(data) {
     // Merge — skip duplicates by _dk for photos, id for albums
     const newPhotos = [];
     for (const p of data.photos) {
-      if (photos.find((x) => x._dk === p._dk || x.id === p.id)) {
+      const same = (x) => x._dk === p._dk || x.id === p.id;
+      if (photos.some(same) || newPhotos.some(same)) {
         skippedPhotos++;
         continue;
       }
-      photos.push(p);
       newPhotos.push(p);
       addedPhotos++;
     }
     const newAlbums = [];
     for (const a of data.albums) {
-      if (albums.find((x) => x.id === a.id)) {
+      const same = (x) => x.id === a.id;
+      if (albums.some(same) || newAlbums.some(same)) {
         skippedAlbums++;
         continue;
       }
-      albums.push(a);
       newAlbums.push(a);
       addedAlbums++;
     }
-    if (newPhotos.length) await dbPutBatch("photos", newPhotos);
-    if (newAlbums.length) await dbPutBatch("albums", newAlbums);
+    try {
+      // Memory is updated only once IndexedDB confirms both stores
+      await writeBackupStores({ photos: newPhotos, albums: newAlbums }, false);
+    } catch (err) {
+      showToast("Backup was not imported. Your existing library is unchanged.", "error");
+      console.error("Merge import failed:", err);
+      return;
+    }
+    photos.push(...newPhotos);
+    albums.push(...newAlbums);
   }
 
   // Restore geo caches if present in the imported data
