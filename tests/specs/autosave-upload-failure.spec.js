@@ -66,3 +66,90 @@ for (const failingPart of ["full-size photo", "thumbnail"]) {
     await expect(page.locator("#autosave-menu-status")).not.toContainText("Backup not updated");
   });
 }
+
+for (const uploadWorks of [true, false]) {
+  const name = uploadWorks
+    ? "uploads photos missing from disk before the backup lists them"
+    : "keeps the last backup and warns when that upload fails";
+  test(`after a reload, auto-save ${name}`, async ({ page }) => {
+    await page.setContent(`<div id="autosave-menu-status"></div><div id="toast"></div>`);
+    await page.evaluate((works) => {
+      // IndexedDB after a reload: "saved" reached the disk, "missed" did not
+      window.photos = ["saved", "missed"].map((id) => ({
+        id,
+        lat: null,
+        dataUrl: "data:image/jpeg;base64,AA==",
+        thumbUrl: "data:image/jpeg;base64,AA==",
+      }));
+      window.albums = [];
+      window._geoCodeCache = {};
+      window._geoCountryCache = {};
+      window.toastT = null;
+      window.disk = new Set(["matrix-photos/saved.jpg", "matrix-photos/saved_thumb.jpg"]);
+      window.backup = { photos: [{ id: "saved" }] };
+      window.uploads = [];
+      window.fetch = async (url, opts = {}) => {
+        if (opts.method === "HEAD") return { ok: disk.has(url.slice(1)) };
+        if (url === "/api/data") {
+          if (opts.method === "POST") window.backup = JSON.parse(opts.body);
+          return { ok: true, json: async () => window.backup };
+        }
+        uploads.push(url);
+        if (!works) return { ok: false, status: 500 };
+        const [, , , id, thumb] = url.split("/");
+        disk.add(`matrix-photos/${id}${thumb ? "_thumb" : ""}.jpg`);
+        return { ok: true };
+      };
+    }, uploadWorks);
+    for (const file of ["utils.js", "photo-api.js", "persistence.js"]) {
+      await page.addScriptTag({ path: path.join(root, "js", file) });
+    }
+    await page.evaluate(async () => {
+      await checkAutoSaveServer();
+      await checkAutoRestore();
+      await autoSave();
+    });
+    const state = await page.evaluate(() => ({
+      listed: backup.photos.map((p) => p.id),
+      files: backup.photos.flatMap((p) => [p.dataUrl, p.thumbUrl]).filter(Boolean),
+      disk: [...disk],
+      uploads,
+    }));
+    expect(state.uploads.every((url) => url.startsWith("/api/photos/missed"))).toBe(true);
+    if (uploadWorks) {
+      expect(state.listed).toEqual(["saved", "missed"]);
+      expect(state.files).toHaveLength(4);
+      for (const file of state.files) expect(state.disk).toContain(file);
+    } else {
+      expect(state.listed).toEqual(["saved"]);
+      await expect(page.locator("#autosave-menu-status")).toContainText("Backup not updated");
+    }
+  });
+}
+
+test("auto-save never lists a photo whose only saved file is gone", async ({ page }) => {
+  await page.setContent(`<div id="autosave-menu-status"></div><div id="toast"></div>`);
+  await page.evaluate(() => {
+    window.photos = [
+      { id: "gone", dataUrl: "matrix-photos/gone.jpg", thumbUrl: "data:image/jpeg;base64,AA==" },
+    ];
+    window.albums = [];
+    window._geoCodeCache = {};
+    window._geoCountryCache = {};
+    window.toastT = null;
+    window.calls = [];
+    window.fetch = async (url, opts = {}) => {
+      calls.push(url);
+      return { ok: opts.method !== "HEAD" };
+    };
+  });
+  for (const file of ["utils.js", "photo-api.js", "persistence.js"]) {
+    await page.addScriptTag({ path: path.join(root, "js", file) });
+  }
+  await page.evaluate(async () => {
+    await checkAutoSaveServer();
+    await autoSave();
+  });
+  expect(await page.evaluate(() => calls)).toEqual(["/api/data", "/matrix-photos/gone.jpg"]);
+  await expect(page.locator("#autosave-menu-status")).toContainText("Backup not updated");
+});

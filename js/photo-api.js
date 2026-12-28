@@ -32,11 +32,50 @@ async function fetchAsDataUrl(url) {
   });
 }
 
+// Where a photo's image belongs on disk: the path it was already saved under,
+// or the name the server gives an upload of this data URL.
+function photoDiskPath(photo, url, suffix) {
+  if (url?.startsWith("matrix-photos/")) return url;
+  const type = url?.match(/^data:image\/(\w+)/)?.[1] || "jpg";
+  return `matrix-photos/${photo.id}${suffix}.${type === "jpeg" ? "jpg" : type}`;
+}
+
+async function isFileOnDisk(path) {
+  try {
+    return (await fetch(`/${path}`, { method: "HEAD" })).ok;
+  } catch {
+    return false;
+  }
+}
+
+// After a reload, only photos whose files are really there count as saved.
+// The rest go through uploadPhotoFile on the next save.
+async function markPhotosOnDisk(list) {
+  const BATCH = 8;
+  for (let i = 0; i < list.length; i += BATCH) {
+    await Promise.all(
+      list.slice(i, i + BATCH).map(async (p) => {
+        if (!p.isEmptyPin) {
+          if (!(await isFileOnDisk(photoDiskPath(p, p.dataUrl, "")))) return;
+          if (p.thumbUrl && !(await isFileOnDisk(photoDiskPath(p, p.thumbUrl, "_thumb")))) return;
+        }
+        _savedPhotoDisk.add(p.id);
+      }),
+    );
+  }
+}
+
 async function uploadPhotoFile(photo) {
   if (_savedPhotoDisk.has(photo.id)) return;
   if (photo.isEmptyPin) {
     _savedPhotoDisk.add(photo.id);
     return;
+  }
+  // A part kept only as a path cannot be uploaded again, so it must be there
+  for (const url of [photo.dataUrl, photo.thumbUrl]) {
+    if (url?.startsWith("matrix-photos/") && !(await isFileOnDisk(url))) {
+      throw new Error("Photo file is missing from disk");
+    }
   }
   // Upload full-size image
   if (photo.dataUrl?.startsWith("data:")) {
