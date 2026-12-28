@@ -20,7 +20,7 @@ Add photos with GPS data and Matrix pins them on a map, with albums, a timeline 
    On first run, `serve.py` downloads vendor dependencies into `vendor/`.
    Your browser will open automatically at **http://localhost:8765**
 
-3. **Add photos**: drag & drop JPEG/HEIC files (with GPS data) onto the upload zone.
+3. **Add photos**: drag & drop JPEG/HEIC files (with GPS data) onto the upload zone. HEIC needs a browser that can open it, such as Safari. Other browsers name the files they could not import.
 
 To keep the server running in the background on macOS, see [Background service](docs/background-service.md).
 

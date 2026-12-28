@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════
 // PHOTO PROCESSING WEB WORKER
-// Extracts EXIF data and generates thumbnails from JPEG files.
+// Extracts EXIF data and generates thumbnails from JPEG and HEIC files.
 // Runs in an isolated worker context — no access to main page globals.
 // ═══════════════════════════════════════
 
@@ -8,6 +8,7 @@
 function parseExifFromBuffer(buf) {
   const view = new DataView(buf);
   let result = { lat: null, lng: null, date: null, time: null };
+  if (isHeic(view)) return readHeicExif(view) || result;
   if (view.getUint16(0) !== 0xffd8) return result; // not JPEG
   let offset = 2;
   while (offset < view.byteLength - 1) {
@@ -26,6 +27,27 @@ function parseExifFromBuffer(buf) {
     offset += 2 + view.getUint16(offset + 2);
   }
   return result;
+}
+
+// HEIC is an ISO media file: "ftyp" at byte 4, then the major brand
+const HEIC_BRANDS = ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"];
+
+function isHeic(view) {
+  if (view.byteLength < 12) return false;
+  const text = (o) => String.fromCharCode(...new Uint8Array(view.buffer, o, 4));
+  return text(4) === "ftyp" && HEIC_BRANDS.includes(text(8));
+}
+
+// HEIC keeps the same EXIF block as JPEG ("Exif\0\0" and a TIFF header) in one of its items
+function readHeicExif(view) {
+  for (let i = 0; i + 10 <= view.byteLength; i++) {
+    if (view.getUint32(i) !== 0x45786966 || view.getUint16(i + 4) !== 0) continue;
+    const header = view.getUint32(i + 6);
+    if (header === 0x49492a00 || header === 0x4d4d002a) {
+      return readExifData(view, i + 6, view.byteLength);
+    }
+  }
+  return null;
 }
 
 function readExifData(view, tiffStart, end) {
@@ -150,7 +172,7 @@ function readExifData(view, tiffStart, end) {
 }
 
 // Thumbnail generation via OffscreenCanvas
-async function makeThumbnail(blob, maxDim) {
+async function makeThumbnail(blob, maxDim, quality = 0.7) {
   const bmp = await createImageBitmap(blob);
   const s = Math.min(maxDim / bmp.width, maxDim / bmp.height, 1);
   const w = Math.round(bmp.width * s),
@@ -159,7 +181,7 @@ async function makeThumbnail(blob, maxDim) {
   const ctx = canvas.getContext("2d");
   ctx.drawImage(bmp, 0, 0, w, h);
   bmp.close();
-  const outBlob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.7 });
+  const outBlob = await canvas.convertToBlob({ type: "image/jpeg", quality });
   return outBlob;
 }
 
@@ -175,13 +197,18 @@ function blobToDataURL(blob) {
 // Message handler
 self.onmessage = async (e) => {
   const { id, file, arrayBuffer } = e.data;
+  let heic = false;
   try {
+    heic = isHeic(new DataView(arrayBuffer));
     const exif = parseExifFromBuffer(arrayBuffer);
-    const blob = new Blob([arrayBuffer], { type: file.type });
+    let blob = new Blob([arrayBuffer], { type: file.type });
+    // Store HEIC as a full-size JPEG so every browser can show it. Throws
+    // where the browser cannot open HEIC, and the file is reported by name.
+    if (heic) blob = await makeThumbnail(blob, Infinity, 0.92);
     const [dataUrl, thumbBlob] = await Promise.all([blobToDataURL(blob), makeThumbnail(blob, 200)]);
     const thumbUrl = await blobToDataURL(thumbBlob);
     self.postMessage({ id, ok: true, exif, dataUrl, thumbUrl });
   } catch (err) {
-    self.postMessage({ id, ok: false, error: err.message });
+    self.postMessage({ id, ok: false, heic, error: err.message });
   }
 };

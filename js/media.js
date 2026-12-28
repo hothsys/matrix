@@ -27,11 +27,17 @@ function processFileInWorker(file) {
     const id = ++_photoWorkerId;
     const worker = getPhotoWorker();
     _photoWorkerCallbacks[id] = resolve;
-    file.arrayBuffer().then((buf) => {
-      worker.postMessage({ id, file: { type: file.type, name: file.name }, arrayBuffer: buf }, [
-        buf,
-      ]);
-    });
+    file.arrayBuffer().then(
+      (buf) => {
+        worker.postMessage({ id, file: { type: file.type, name: file.name }, arrayBuffer: buf }, [
+          buf,
+        ]);
+      },
+      () => {
+        delete _photoWorkerCallbacks[id];
+        resolve({ ok: false });
+      },
+    );
   });
 }
 
@@ -39,7 +45,10 @@ function processFileInWorker(file) {
 // FILE PROCESSING
 // ═══════════════════════════════════════
 async function processFiles(files) {
-  const arr = Array.from(files).filter((f) => f.type.startsWith("image/"));
+  // Some browsers give HEIC files no type, so match the extension too
+  const arr = Array.from(files).filter(
+    (f) => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name),
+  );
   if (!arr.length) {
     showToast("No image files found", "error");
     return;
@@ -47,7 +56,9 @@ async function processFiles(files) {
   showProg(true);
   let ok = 0,
     pinned = 0,
-    dupes = 0;
+    dupes = 0,
+    heicFailed = false;
+  const failed = [];
   const BATCH = 4;
   const existingDks = new Set(photos.map((p) => p._dk));
 
@@ -64,10 +75,10 @@ async function processFiles(files) {
         if (existingDks.has(dk)) return { dup: true };
         try {
           const result = await processFileInWorker(f);
-          if (!result.ok) return { err: true };
+          if (!result.ok) return { err: true, name: f.name, heic: result.heic };
           return { dk, name: f.name, ...result };
         } catch {
-          return { err: true };
+          return { err: true, name: f.name };
         }
       }),
     );
@@ -77,7 +88,11 @@ async function processFiles(files) {
         dupes++;
         continue;
       }
-      if (r.err) continue;
+      if (r.err) {
+        failed.push(r.name);
+        if (r.heic) heicFailed = true;
+        continue;
+      }
       const photoId = `p_${Date.now()}_${Math.random().toString(36).slice(2)}_${ok}`;
       // Save full-size image to disk — IndexedDB stores only the file path reference.
       // This keeps IndexedDB lean (~50KB/photo vs ~4MB with base64).
@@ -131,10 +146,13 @@ async function processFiles(files) {
     triggerTileCache();
   }
   scheduleAutoSave();
-  showToast(
-    `Added ${ok} photo${ok !== 1 ? "s" : ""}${pinned ? `, ${pinned} pinned` : ""}${dupes ? `, ${dupes} skipped` : ""}`,
-    "success",
-  );
+  let msg = `Added ${ok} photo${ok !== 1 ? "s" : ""}${pinned ? `, ${pinned} pinned` : ""}${dupes ? `, ${dupes} skipped` : ""}`;
+  if (failed.length) {
+    const more = failed.length > 3 ? ` and ${failed.length - 3} more` : "";
+    msg += `. ${failed.length} not imported: ${failed.slice(0, 3).join(", ")}${more}`;
+    if (heicFailed) msg += ". This browser may not open HEIC, try Safari or export as JPEG";
+  }
+  showToast(msg, failed.length ? "error" : "success");
   // Apply country codes from cache for newly added EXIF-pinned photos (no API calls)
   const needCC2 = photos.filter((p) => p.lat !== null && !p.countryCode);
   if (needCC2.length) {
