@@ -81,3 +81,44 @@ test("a failed replace import rolls back both IndexedDB stores", async ({ page }
     albums: ["new-album"],
   });
 });
+
+test("a failed merge import leaves the library unchanged", async ({ page }) => {
+  await page.route("https://matrix-import.test/", (route) =>
+    route.fulfill({
+      body: '<!doctype html><div id="toast"></div>',
+      contentType: "text/html",
+    }),
+  );
+  await page.goto("https://matrix-import.test/");
+  await attachImport(page);
+  await page.evaluate(async () => {
+    await doImport({ photos: [{ id: "old-photo", lat: null }], albums: [{ id: "old-album" }] });
+    window.prompt = () => "merge";
+    // A function cannot be stored, so the album write fails after the photo
+    // write is already queued in the same transaction
+    await doImport({
+      photos: [{ id: "new-photo", _dk: "new", lat: null }],
+      albums: [{ id: "bad-album", broken: () => {} }],
+    });
+  });
+  const earlier = { photos: ["old-photo"], albums: ["old-album"] };
+  await expect(page.locator("#toast")).toContainText("Backup was not imported");
+  expect(await page.evaluate(() => known())).toEqual(earlier);
+  await page.reload();
+  await attachImport(page);
+  expect(await page.evaluate(() => known())).toEqual(earlier);
+  await page.evaluate(async () => {
+    window.prompt = () => "merge";
+    await doImport({
+      photos: [{ id: "new-photo", _dk: "new", lat: null }],
+      albums: [{ id: "new-album" }],
+    });
+  });
+  await expect(page.locator("#toast")).toContainText("Imported 1 photos, 1 albums");
+  await page.reload();
+  await attachImport(page);
+  expect(await page.evaluate(() => known())).toEqual({
+    photos: ["new-photo", "old-photo"],
+    albums: ["new-album", "old-album"],
+  });
+});
