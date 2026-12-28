@@ -26,11 +26,9 @@ const APP_SHELL = [
   "/vendor/fonts.css",
 ];
 
-// Tile URL patterns to cache (raster + vector tiles, sprites, glyphs)
-const TILE_PATTERNS = [
-  /tiles\.openfreemap\.org\/planet\//, // vector tiles only (not style JSON)
-  /tiles\.maps\.eox\.at/,
-  /\.pbf(\?|$)/, // vector tile protobuf files
+// Tile paths to cache on any host (vector tiles, sprites, glyphs)
+const TILE_PATH_PATTERNS = [
+  /\.pbf$/, // vector tile protobuf files
   /sprites?\//, // map sprites
   /glyphs?\//, // map font glyphs
 ];
@@ -82,8 +80,14 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+// Hosts are compared exactly on the parsed URL, so a look-alike address that only
+// mentions one of these names in its path or query is not treated as that host.
 function isTileRequest(url) {
-  return TILE_PATTERNS.some((p) => p.test(url));
+  const { hostname, pathname } = new URL(url);
+  if (hostname === "tiles.maps.eox.at") return true;
+  // vector tiles only (not style JSON)
+  if (hostname === "tiles.openfreemap.org" && pathname.startsWith("/planet/")) return true;
+  return TILE_PATH_PATTERNS.some((p) => p.test(pathname));
 }
 
 function isLocalApi(url) {
@@ -91,11 +95,13 @@ function isLocalApi(url) {
 }
 
 function isNominatim(url) {
-  return url.includes("nominatim.openstreetmap.org");
+  return new URL(url).hostname === "nominatim.openstreetmap.org";
 }
 
 function isFontFile(url) {
-  return url.includes("/vendor/fonts/") || url.includes("fonts.gstatic.com");
+  const { hostname, origin, pathname } = new URL(url);
+  if (hostname === "fonts.gstatic.com") return true;
+  return origin === self.location.origin && pathname.startsWith("/vendor/fonts/");
 }
 
 // Network-first for app shell, cache-first for tiles
