@@ -90,6 +90,14 @@ Or if using a custom port:
 https://your-nas.tail1234.ts.net:8443
 ```
 
+**Tell Matrix that name.** The server only answers requests addressed to `localhost` unless you list other names. Set `MATRIX_ALLOWED_HOSTS` to the address you open in the browser, without `https://` (add the port if it is not 443), then restart the server:
+
+```bash
+MATRIX_ALLOWED_HOSTS=your-nas.tail1234.ts.net python3 serve.py
+```
+
+Use a comma between names if you have more than one. Without this the proxy address answers `403 Forbidden`.
+
 Find your exact hostname by running `tailscale status` on the NAS, or check the [Tailscale admin console](https://login.tailscale.com/admin/machines).
 
 No port forwarding needed — Tailscale uses encrypted WireGuard tunnels that punch through NAT automatically.
@@ -115,7 +123,7 @@ The Tailscale serve config survives reboots on its own. You only need to ensure 
 3. **Task Settings tab:**
    - Command:
      ```
-     cd /volume1/homes/<your-user>/apps/matrix && python3 serve.py
+     cd /volume1/homes/<your-user>/apps/matrix && MATRIX_ALLOWED_HOSTS=your-nas.tail1234.ts.net python3 serve.py
      ```
 4. Click **OK**
 
