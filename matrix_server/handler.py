@@ -13,7 +13,7 @@ import urllib.request
 import uuid
 from http.server import SimpleHTTPRequestHandler
 
-from . import config, tiles, vendor, video
+from . import config, security, tiles, vendor, video
 
 # Match /api/photos/{id} and /api/photos/{id}/thumb
 PHOTO_RE = re.compile(r"^/api/photos/([a-zA-Z0-9_-]+)(/thumb)?$")
@@ -49,6 +49,16 @@ class MatrixHandler(SimpleHTTPRequestHandler):
     _SILENT_PATHS = frozenset(
         {"/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}
     )
+
+    def parse_request(self):
+        # Runs before any method is dispatched, so every endpoint and static file is covered.
+        if not super().parse_request():
+            return False
+        if security.allows_request(self.command, self.headers, self.server.server_address[1]):
+            return True
+        self.close_connection = True
+        self.send_error(403, "Forbidden")
+        return False
 
     def end_headers(self):
         # Prevent browser from caching app files and fonts so edits/swaps take effect immediately.
