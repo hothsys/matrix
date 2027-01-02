@@ -61,7 +61,7 @@ Full documentation lives in the [`docs/`](docs/) folder:
 | [Tips and features](docs/tips.md) | Feature overview and usage tips |
 | [Keyboard shortcuts](docs/keyboard-shortcuts.md) | Every shortcut |
 | [Background service](docs/background-service.md) | Running the server as a macOS LaunchAgent |
-| [Synology NAS setup](docs/synology-setup.md) | Running Matrix on a Synology NAS with Tailscale |
+| [Synology NAS setup](docs/synology-setup.md) | Running Matrix on a Synology NAS with Tailscale, including `MATRIX_ALLOWED_HOSTS` |
 | [Demo modes](docs/demo-mode.md) | The built-in automated demos |
 | [Testing](docs/testing.md) | Running the Playwright test suite |
 | [GitHub workflows](docs/github-workflows.md) | Dependency update and PR summary automation |

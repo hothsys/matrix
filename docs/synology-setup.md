@@ -27,7 +27,13 @@ cd ~/apps/matrix
 python3 serve.py
 ```
 
-On first run, vendor dependencies are downloaded automatically. Verify the app works by visiting `http://your-nas-ip:8765` from a device on your LAN.
+On first run, vendor dependencies are downloaded automatically. The server listens only on the NAS itself, so `http://your-nas-ip:8765` will not open from another device. To check it is up, run this in a second SSH session on the NAS and look for `200 OK`:
+
+```bash
+curl -I http://localhost:8765
+```
+
+Other devices reach it through Tailscale, set up next.
 
 ## 3. Configure Tailscale Serve
 
@@ -125,6 +131,7 @@ The Tailscale serve config survives reboots on its own. You only need to ensure 
      ```
      cd /volume1/homes/<your-user>/apps/matrix && MATRIX_ALLOWED_HOSTS=your-nas.tail1234.ts.net python3 serve.py
      ```
+     `MATRIX_ALLOWED_HOSTS` takes the same value as in step 4, including `:8443` if you use a custom port. Leaving it out brings back `403 Forbidden` after the next boot.
 4. Click **OK**
 
 ## 6. Verify everything works
@@ -144,6 +151,9 @@ After setup, confirm these features work from a remote device:
 **"Site can't be reached"**
 - Is Tailscale running on both the NAS and your device?
 - Are both on the same tailnet? Check `tailscale status` on each.
+
+**403 Forbidden**
+- The address in your browser is not listed in `MATRIX_ALLOWED_HOSTS`. Set it to exactly that address, without `https://` or a trailing slash (keep the port if there is one, comma between several), and restart the server.
 
 **Redirected to DSM login page**
 - Port 443 is taken by DSM. Use port 8443 (or another unused port) for Tailscale Serve.
